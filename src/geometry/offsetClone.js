@@ -24,10 +24,12 @@ function offsetRevolveHalfProfile(points, delta, isClosed) {
     const prevRx = i > 0 ? Math.abs(points[i - 1].x) : rx;
     const nextRx = i < n - 1 ? Math.abs(points[i + 1].x) : rx;
     const isEnd = i === 0 || i === n - 1;
+    const adjRx = i === 0 ? nextRx : (i === n - 1 ? prevRx : Math.max(prevRx, nextRx));
     const nearAxis = rx <= 1.5 && maxX > 3.0;
+    const isBluntFinialEnd = isEnd && rx <= 4.5 && maxX > 6.0 && adjRx > rx + 0.05 && Math.abs(pCur.y - widestY) >= ySpan * 0.5;
     const isBaseCenter = nearAxis && isClosed && Math.abs(pCur.y - widestY) <= Math.max(1.0, ySpan * 0.15);
     const isAxisSpine = nearAxis && isClosed && (prevRx <= 0.6 || nextRx <= 0.6) && Math.abs(pCur.y - widestY) < ySpan * 0.85;
-    const isApexTip = nearAxis && (isEnd || isClosed) && Math.abs(pCur.y - widestY) >= ySpan * 0.5 && (Math.abs(pCur.y - minY) < 0.5 || Math.abs(pCur.y - maxY) < 0.5);
+    const isApexTip = (isBluntFinialEnd || (nearAxis && (isEnd || isClosed))) && Math.abs(pCur.y - widestY) >= ySpan * 0.5 && (Math.abs(pCur.y - minY) < 0.5 || Math.abs(pCur.y - maxY) < 0.5);
 
     if (isBaseCenter || isAxisSpine) {
       return { x: Math.max(0.5, Math.round(rx * 1000) / 1000), y: Math.round(pCur.y * 1000) / 1000 };

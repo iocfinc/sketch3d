@@ -10,7 +10,7 @@ import { createPipelineCache, evaluatePartWithCache } from '../src/geometry/pipe
 import { buildPartGeometry } from '../src/geometry/meshBuilder.js';
 import { createCompatGeometry, verifyManifoldTopology, hasPhysicalApertures } from '../src/geometry/openWeaveMesh.js';
 import { polyArea } from '../src/geometry/shell3d.js';
-import { applyScaleModeToGeometry } from '../src/geometry/testScale.js';
+import { buildScaledPartGeometry, createScaledProofPart } from '../src/geometry/testScale.js';
 import { DATUM_PLANES } from '../src/canvas/planeSelector.js';
 import { initCsg, CsgScope, createExtrudedSolid } from '../src/geometry/csgKernel.js';
 import { cutThroughHole } from '../src/geometry/pocketCutter.js';
@@ -88,23 +88,28 @@ export async function buildAssemblyMeshes(state, caches, scaleOverride = null) {
   for (let idx = 0; idx < state.parts.length; idx++) {
     const part = state.parts[idx];
     if (!part.points || part.points.length < 2) continue;
-    const hasCsgFeatures = part.type === 'extrude' && part.isClosed && !part.shellEnabled &&
-      ((part.holes?.length || 0) + (part.cutouts?.length || 0) + (part.standoffs?.length || 0) > 0) &&
-      (!part.texturePattern || part.texturePattern === 'none') && !(part.twistDeg > 0);
-    let geom;
-    if (part.cordSlot) await initCsg().catch(() => null);
-    if (hasCsgFeatures) {
-      geom = await buildCsgExtrudeWithFeatures(part);
-    } else {
+    const evalPart = (scaleMode === 'mini' || scaleMode === 'half') ? createScaledProofPart(part, scaleMode) : part;
+    const buildEval = async (targetPart) => {
+      const hasCsgFeatures = targetPart.type === 'extrude' && targetPart.isClosed && !targetPart.shellEnabled &&
+        ((targetPart.holes?.length || 0) + (targetPart.cutouts?.length || 0) + (targetPart.standoffs?.length || 0) > 0) &&
+        (!targetPart.texturePattern || targetPart.texturePattern === 'none') && !(targetPart.twistDeg > 0);
+      if (targetPart.cordSlot) await initCsg().catch(() => null);
+      if (hasCsgFeatures) return await buildCsgExtrudeWithFeatures(targetPart);
       let cache = caches.get(part.id);
       if (!cache) { cache = createPipelineCache(); caches.set(part.id, cache); }
-      geom = evaluatePartWithCache(part, cache, {}, null).geometry || buildPartGeometry(part, null);
-    }
+      return evaluatePartWithCache(targetPart, scaleMode === 'full' ? cache : createPipelineCache(), {}, null).geometry || buildPartGeometry(targetPart, null);
+    };
+    let geom = scaleMode === 'swatch'
+      ? buildScaledPartGeometry(part, 'swatch', (p0) => {
+          let cache = caches.get(p0.id);
+          if (!cache) { cache = createPipelineCache(); caches.set(p0.id, cache); }
+          return evaluatePartWithCache(p0, cache, {}, null).geometry || buildPartGeometry(p0, null);
+        })
+      : await buildEval(evalPart);
     if (!geom) continue;
-    if (part.type !== 'revolve' && part.sketchPlane && part.sketchPlane !== 'XY' && DATUM_PLANES[part.sketchPlane]) {
-      geom.applyMatrix4?.({ elements: DATUM_PLANES[part.sketchPlane].matrix });
+    if (evalPart.type !== 'revolve' && evalPart.sketchPlane && evalPart.sketchPlane !== 'XY' && DATUM_PLANES[evalPart.sketchPlane]) {
+      geom.applyMatrix4?.({ elements: DATUM_PLANES[evalPart.sketchPlane].matrix });
     }
-    if (scaleMode !== 'full') geom = applyScaleModeToGeometry(geom, scaleMode);
     geom.computeBoundingBox?.();
     const b = geom.boundingBox;
     if (b) {
@@ -136,7 +141,7 @@ export function auditRevolveProfileOverhangs(points = []) {
     const dy = Math.abs(points[i + 1].y - points[i].y);
     if (dr > 0.25) {
       const ang = (Math.atan2(dr, Math.max(0.01, dy)) * 180) / Math.PI;
-      if (ang > 55.5) warnings.push(`Segment ${i}->${i + 1} slope ${ang.toFixed(1)}° exceeds 55° support-free limit`);
+      if (ang > 45.5) warnings.push(`Segment ${i}->${i + 1} slope ${ang.toFixed(1)}° exceeds 45° support-free limit`);
     }
   }
   return warnings;

@@ -54,8 +54,12 @@ const { buildPartGeometry } = await import('../src/geometry/meshBuilder.js');
 const { createPipelineCache, computeStageHashes, evaluatePartWithCache } = await import('../src/geometry/pipelineCache.js');
 const { resampleClosedLoop2D, buildLoftGeometry } = await import('../src/geometry/loftBuilder.js');
 const { OPEN_WEAVE_DEFAULTS, buildOpenWeaveMesh, verifyManifoldTopology, hasPhysicalApertures } = await import('../src/geometry/openWeaveMesh.js');
-const { estimateFilamentMass, analyzeBedContact } = await import('../src/export/stlExporter.js');
+const { estimateFilamentMass, analyzeBedContact, analyzeMeshOverhangs } = await import('../src/export/stlExporter.js');
 const { resolveAutoSlicerProfile, getSlicerProfileSettings, buildThreeMFBuffer } = await import('../src/export/threemfExporter.js');
+const { PRESETS } = await import('../src/config/presets.js');
+const { auditRevolveOverhangs } = await import('../src/geometry/revolveTool.js');
+const { buildHollowLatheProfile } = await import('../src/geometry/shell3d.js');
+const { createScaledProofPart, buildScaledPartGeometry } = await import('../src/geometry/testScale.js');
 
 const compatExtrude = buildPartGeometry({
   id: 'compat_box',
@@ -356,6 +360,74 @@ assert(
   threeMfText.includes('"PLA"') &&
   threeMfText.includes('"extruder": 2'),
   'ISSUE-013 & 016: .3MF embeds un-nested transforms, Clear PLA preservation, AMS slots 1/2 & Outer Brim 6mm'
+);
+
+console.log('\n11. ISSUE-018 & ISSUE-019 Support-Free 45° Tree, Solid Apex Cap, Scale-Safe Walls & Overhang Check...');
+const treeProfileSegs = PRESETS.tree.points.map(p => ({ r: Math.abs(p.x), y: Math.abs(p.y) }));
+const treeAudit = auditRevolveOverhangs(treeProfileSegs, 45);
+const treeTipR = Math.abs(PRESETS.tree.points[PRESETS.tree.points.length - 1].x);
+const treeBaseInnerR = Math.abs(PRESETS.tree.points[0].x) - 1.2;
+assert(
+  treeAudit.isSupportFree && treeAudit.maxOverhangDeg <= 45 && treeTipR >= 2.5 && treeBaseInnerR >= 25,
+  'ISSUE-018: PRESETS.tree undersides <= 45°, blunt finial R >= 2.5mm, inner base R >= 25mm'
+);
+
+const hollowTreePts = buildHollowLatheProfile(PRESETS.tree.points, 1.2, { openBottom: true });
+const outerTopPt = hollowTreePts.find(p => p.isOuter && Math.abs(p.x - treeTipR) < 0.01);
+const innerCapAxisPt = hollowTreePts.find((p, idx) => !p.isOuter && Math.abs(p.x) < 0.01 && idx > 0 && p.y < (outerTopPt?.y ?? 0) - 1);
+const apexCapMm = outerTopPt && innerCapAxisPt ? +(outerTopPt.y - innerCapAxisPt.y).toFixed(2) : 0;
+const cavityLeakAboveCap = hollowTreePts.some(p => !p.isOuter && p.x > 0.05 && p.y > (innerCapAxisPt?.y ?? 0) + 0.01);
+assert(
+  apexCapMm >= 12 && apexCapMm <= 15 && !cavityLeakAboveCap,
+  'ISSUE-018: Solid apex cap leaves top 12-15mm solid with zero cavity convergence in tip'
+);
+
+const treeHollowPart = {
+  ...PRESETS.tree,
+  type: 'revolve',
+  isClosed: false,
+  shellEnabled: true,
+  shellMode: 'hollow',
+  openBottom: true,
+  shellThickness: 1.2
+};
+const treeHollowGeom = buildPartGeometry(treeHollowPart);
+const treeHollowTopo = verifyManifoldTopology(treeHollowGeom);
+const treeHollowOverhang = analyzeMeshOverhangs([{ geometry: treeHollowGeom }]);
+assert(
+  treeHollowTopo.isWatertight && treeHollowTopo.openEdges === 0 && treeHollowOverhang.supportFree && treeHollowOverhang.maxOverhangDeg <= 45,
+  'ISSUE-018: Hollow Shell=On Christmas Tree is watertight (0 open edges) & support-free <= 45°'
+);
+
+const miniTreePart = createScaledProofPart(treeHollowPart, 'mini');
+const halfTreePart = createScaledProofPart(treeHollowPart, 'half');
+const miniTreeGeom = buildScaledPartGeometry(treeHollowPart, 'mini', buildPartGeometry);
+const halfTreeGeom = buildScaledPartGeometry(treeHollowPart, 'half', buildPartGeometry);
+const miniTopo = verifyManifoldTopology(miniTreeGeom);
+const halfTopo = verifyManifoldTopology(halfTreeGeom);
+const miniOverhang = analyzeMeshOverhangs([{ geometry: miniTreeGeom }]);
+const halfOverhang = analyzeMeshOverhangs([{ geometry: halfTreeGeom }]);
+const miniTipR = Math.abs(miniTreePart.points[miniTreePart.points.length - 1].x);
+const halfTipR = Math.abs(halfTreePart.points[halfTreePart.points.length - 1].x);
+assert(
+  miniTreePart.shellThickness >= 1.2 && halfTreePart.shellThickness >= 1.2 &&
+  miniTipR >= 2.5 && halfTipR >= 2.5 &&
+  miniTopo.isWatertight && halfTopo.isWatertight &&
+  miniOverhang.supportFree && halfOverhang.supportFree,
+  'ISSUE-018: 40% Mini & 50% Proof exports re-shell with >= 1.2mm wall, >= 2.5mm finial & <= 45° overhang'
+);
+
+const baubleGeom = buildPartGeometry({ ...PRESETS.bauble, type: 'revolve' });
+const baubleOverhang = analyzeMeshOverhangs([{ geometry: baubleGeom }]);
+const ledgeGeom = buildPartGeometry({
+  type: 'revolve', isClosed: false, shellEnabled: false,
+  points: [{ x: 35, y: 0 }, { x: 20, y: -30 }, { x: 32, y: -30 }, { x: 4, y: -60 }]
+});
+const ledgeOverhang = analyzeMeshOverhangs([{ geometry: ledgeGeom }]);
+assert(
+  !baubleOverhang.supportFree && baubleOverhang.maxOverhangDeg > 45 && baubleOverhang.over45Count > 0 &&
+  !ledgeOverhang.supportFree && ledgeOverhang.maxOverhangDeg > 45,
+  'ISSUE-019: analyzeMeshOverhangs flags > 45° overhangs on Bauble & 90° ledge meshes'
 );
 
 console.log(`\n=== Phase B Pure-JS Kernel Summary: ${passed} Passed, ${failed} Failed ===\n`);

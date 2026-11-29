@@ -640,12 +640,13 @@
             <select id="printerProfileSelect" data-tool="print-printer-profile" class="bg-[#14141d] border border-[#2a2a3c] text-xs text-[#73E6F1] rounded-lg px-2 py-1 outline-none font-semibold"><option value="bambu_a1">Bambu Lab A1 (256³)</option><option value="bambu_a1_mini">Bambu Lab A1 Mini (180³)</option><option value="orca_generic">Generic Orca (250³)</option></select>
           </div>
           <button id="autoArrangeBtn" data-tool="print-auto-arrange" class="w-full brand-btn text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-[#73E6F1]/15 text-[#73E6F1] border border-[#73E6F1]/40">⊞ Auto-Arrange Bed (256×256mm)</button>
-          <div id="proofScaleToggle" data-tool="print-proof-scale" class="grid grid-cols-3 gap-1 bg-[#14141d] p-0.5 rounded-lg border border-[#2a2a3c]">
-            <button id="scaleFullBtn" class="text-[10px] font-bold px-2 py-1 rounded-md bg-[#FEFF00] text-[#020203]">100% Full</button>
-            <button id="scaleMiniBtn" class="text-[10px] font-semibold px-2 py-1 rounded-md text-zinc-300">40% Mini</button>
-            <button id="scaleSwatchBtn" class="text-[10px] font-semibold px-2 py-1 rounded-md text-zinc-300">35mm Swatch</button>
+          <div id="proofScaleToggle" data-tool="print-proof-scale" class="grid grid-cols-4 gap-1 bg-[#14141d] p-0.5 rounded-lg border border-[#2a2a3c]">
+            <button id="scaleFullBtn" class="text-[10px] font-bold px-1.5 py-1 rounded-md bg-[#FEFF00] text-[#020203]">100%</button>
+            <button id="scaleMiniBtn" class="text-[10px] font-semibold px-1.5 py-1 rounded-md text-zinc-300">40% Mini</button>
+            <button id="scaleHalfBtn" class="text-[10px] font-semibold px-1.5 py-1 rounded-md text-zinc-300">50% Proof</button>
+            <button id="scaleSwatchBtn" class="text-[10px] font-semibold px-1.5 py-1 rounded-md text-zinc-300">35mm</button>
           </div>
-          <select id="proofScaleSelect" class="sr-only" aria-label="Proof Scale Mode"><option value="full">100% Full</option><option value="mini">40% Mini Proof</option><option value="swatch">35mm Swatch</option></select>
+          <select id="proofScaleSelect" class="sr-only" aria-label="Proof Scale Mode"><option value="full">100% Full</option><option value="mini">40% Mini Proof</option><option value="half">50% Proof Print</option><option value="swatch">35mm Swatch</option></select>
         </div>
 
         <div class="bg-[#07070b] border border-[#1e1e2a] rounded-xl p-2.5 space-y-1.5">
@@ -661,7 +662,10 @@
           <div id="slicerProfileSummary" class="text-[10px] font-mono text-zinc-400">spiral_mode: 0 · wall_loops: 3 · layer: 0.20mm</div>
         </div>
 
-        <div id="bedContactWarning" data-tool="print-bed-contact" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]">Z=0 Bed Contact: --</div>
+        <div id="printReadinessChecks" class="space-y-1.5">
+          <div id="bedContactWarning" data-tool="print-bed-contact" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]">Z=0 Bed Contact: --</div>
+          <div id="overhangWarning" data-tool="print-overhang-check" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]">Overhang (&le;45°): --</div>
+        </div>
 
         <div class="bg-[#07070b] border border-[#1e1e2a] rounded-xl p-2.5 space-y-2">
           <div class="flex items-center justify-between gap-2">

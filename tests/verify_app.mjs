@@ -63,7 +63,7 @@ const REQUIRED_IDS = [
   'dimOverlay', 'estimateOverlay', 'fitBadge', 'texturePatternSelect',
   'textureDepthSlider', 'textureFreqSlider', 'toastMsg',
   'proofScaleToggle', 'proofScaleSelect', 'scaleFullBtn',
-  'scaleMiniBtn', 'scaleSwatchBtn', 'partIntentToggle',
+  'scaleMiniBtn', 'scaleHalfBtn', 'scaleSwatchBtn', 'overhangWarning', 'partIntentToggle',
   'intentVesselBtn', 'intentLampshadeBtn', 'partIntentSelect',
   'slicerProfileSelect', 'planeSelect', 'splitJointBtn',
   'autoArrangeBtn', 'modeNutM3Btn', 'modeNutM4Btn',
@@ -1151,6 +1151,63 @@ if (!chromePath) {
       const treeShot = await sendCommand('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(screenshotDir, 'dual_shell_desktop.png'), Buffer.from(treeShot.data, 'base64'));
     }
+
+    // Test 13B: ISSUE-018 & ISSUE-019 Stage 5 Overhang Badge + 40%/50% Scale-Safe Proof Controls
+    const issue1819Tree = await evalInPage(`(async () => {
+      const { createScaledProofPart } = await import('./src/geometry/testScale.js');
+      window.sketch3d.loadPreset('tree');
+      document.getElementById('stageTab3').click();
+      if (!window.sketch3d.state.parts[0].shellEnabled) document.getElementById('shellToggleBtn').click();
+      document.getElementById('stageTab5').click();
+      const treeBadge = document.getElementById('overhangWarning')?.textContent || '';
+      const fullDim = document.getElementById('dimOverlay')?.textContent || '';
+
+      document.getElementById('scaleHalfBtn').click();
+      const halfMode = window.sketch3d.state.scaleMode;
+      const halfBadge = document.getElementById('overhangWarning')?.textContent || '';
+      const halfDim = document.getElementById('dimOverlay')?.textContent || '';
+      const halfWall = createScaledProofPart(window.sketch3d.state.parts[0], 'half').shellThickness;
+
+      document.getElementById('scaleMiniBtn').click();
+      const miniMode = window.sketch3d.state.scaleMode;
+      const miniBadge = document.getElementById('overhangWarning')?.textContent || '';
+      const miniWall = createScaledProofPart(window.sketch3d.state.parts[0], 'mini').shellThickness;
+
+      document.getElementById('scaleFullBtn').click();
+      return { treeBadge, fullDim, halfMode, halfBadge, halfDim, halfWall, miniMode, miniBadge, miniWall };
+    })()`);
+    assert(
+      issue1819Tree.treeBadge.includes('Support-Free') && issue1819Tree.treeBadge.includes('<= 45°') &&
+      issue1819Tree.halfMode === 'half' && issue1819Tree.halfBadge.includes('Support-Free') && issue1819Tree.halfWall >= 1.2 &&
+      issue1819Tree.miniMode === 'mini' && issue1819Tree.miniBadge.includes('Support-Free') && issue1819Tree.miniWall >= 1.2,
+      'ISSUE-018 & 019: Tree hollow displays Support-Free (<=45°) & 40%/50% proof scales keep >=1.2mm walls',
+      `${issue1819Tree.treeBadge} | half:${issue1819Tree.halfDim}`
+    );
+
+    if (screenshotDir) {
+      await new Promise(r => setTimeout(r, 250));
+      const sfShot = await sendCommand('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(screenshotDir, 'stage5_tree_supportfree.png'), Buffer.from(sfShot.data, 'base64'));
+    }
+
+    const issue19Bauble = await evalInPage(`(() => {
+      window.sketch3d.loadPreset('bauble');
+      document.getElementById('stageTab5').click();
+      return document.getElementById('overhangWarning')?.textContent || '';
+    })()`);
+    assert(
+      issue19Bauble.includes('Overhang > 45°') && issue19Bauble.includes('Supports Needed'),
+      'ISSUE-019: Stage 5 #overhangWarning switches to ⚠ Overhang > 45° (Supports Needed) on Bauble',
+      issue19Bauble
+    );
+
+    if (screenshotDir) {
+      await new Promise(r => setTimeout(r, 250));
+      const ovShot = await sendCommand('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(screenshotDir, 'stage5_bauble_overhang.png'), Buffer.from(ovShot.data, 'base64'));
+    }
+
+    await evalInPage(`(() => { window.sketch3d.loadPreset('tree'); document.getElementById('scaleFullBtn').click(); return true; })()`);
 
     // Test 14: ISSUE-017 Canvas2D Wireframe Fallback Renderer (Wire / Spin / Reset)
     await sendCommand('Page.addScriptToEvaluateOnNewDocument', {

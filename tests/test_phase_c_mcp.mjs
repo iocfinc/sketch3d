@@ -236,9 +236,38 @@ const pla3mfPath = clearPlaBundle.exportedFiles.find(f => f.format === '3mf')?.p
 const pla3mfText = pla3mfPath ? fs.readFileSync(pla3mfPath).toString('latin1') : '';
 assert(
   fluteOuter.ok && outerTreeRes.boundingBoxMm?.width >= 98.0 &&
-  clearPlaBundle.ok && pla3mfText.includes('"PLA"') && pla3mfText.includes('"brim_type": "outer_only"') && pla3mfText.includes('"brim_width": "6"'),
-  'ISSUE-011/013/016 MCP: 78mm tree +10mm clone >= 98mm OD, Clear PLA & Outer Brim exported in .3MF',
-  `width=${outerTreeRes.boundingBoxMm?.width}mm`
+  clearPlaBundle.ok && pla3mfText.includes('"PLA"') && pla3mfText.includes('"brim_type": "outer_only"') && pla3mfText.includes('"brim_width": "6"') &&
+  clearPlaBundle.overhangReport && clearPlaBundle.overhangReport.supportFree === false && clearPlaBundle.overhangReport.maxOverhangDeg > 45,
+  'ISSUE-011/013/016/019 MCP: 78mm tree +10mm clone >= 98mm OD, Clear PLA & Outer Brim exported in .3MF, steep overhang flagged',
+  `width=${outerTreeRes.boundingBoxMm?.width}mm, maxOverhang=${clearPlaBundle.overhangReport?.maxOverhangDeg}°`
+);
+
+// Build 5: ISSUE-018 & ISSUE-019 Support-Free <= 45° Tree + 50% Proof Scale-Safe Export over stdio MCP
+await client.callTool('sketch_2d', { action: 'clear' });
+await client.callTool('sketch_2d', {
+  action: 'set_profile', sketchPlane: 'XZ', isClosed: false, partName: 'Tree SupportFree Inner',
+  points: [
+    { x: 45, y: 0 }, { x: 36, y: -26 }, { x: 42, y: -35 },
+    { x: 27, y: -58 }, { x: 33, y: -67 },
+    { x: 16, y: -88 }, { x: 21, y: -95 }, { x: 3.2, y: -110 }
+  ]
+});
+await client.callTool('generate_form', { mode: 'revolve', polymer: 'PLA', materialTag: 'opaque', amsSlot: 1 });
+await client.callTool('apply_modifier', { shellEnabled: true, shellMode: 'hollow', shellThickness: 1.2 });
+await client.callTool('apply_texture_bands', { texturePattern: 'wave', textureDepth: 0.5, textureFreq: 18 });
+const sfInspect = await client.callTool('inspect_and_render', { printerProfile: 'bambu_a1', renderMultiview: false });
+const halfBundle = await client.callTool('export_print_bundle', {
+  outputDir: outDir, baseName: 'tree_supportfree_half', formats: ['3mf'],
+  slicerTarget: 'bambu_studio', printerProfile: 'bambu_a1', scaleMode: 'half',
+  brimEnabled: true, brimWidthMm: 5
+});
+assert(
+  sfInspect.ok && sfInspect.overhangWarnings?.length === 0 &&
+  sfInspect.overhangReport?.supportFree === true && sfInspect.overhangReport?.maxOverhangDeg <= 45 &&
+  halfBundle.ok && halfBundle.overhangReport?.supportFree === true &&
+  halfBundle.boundingBoxMm?.height <= 60 && halfBundle.project?.parts?.[0]?.shellThickness >= 1.2,
+  'ISSUE-018/019 MCP: Support-Free <=45° tree passes inspect_and_render & 50% half proof export keeps >=1.2mm walls',
+  `maxOverhang=${sfInspect.overhangReport?.maxOverhangDeg}°, halfH=${halfBundle.boundingBoxMm?.height}mm`
 );
 
 client.close();

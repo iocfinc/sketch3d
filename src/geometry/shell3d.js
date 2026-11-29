@@ -6,6 +6,7 @@
  */
 
 import { createCompatGeometry } from './openWeaveMesh.js';
+import { buildHollowLathePoints } from './revolveTool.js';
 
 /**
  * Calculates 2D polygon signed area. Positive = CCW, Negative = CW.
@@ -436,43 +437,15 @@ export function buildHollowExtrudeGeometry(outerPts, innerPts, height, floorThic
 }
 
 /** Builds profile points for LatheGeometry for hollow open-top revolve vessel or open lampshade. */
-export function buildHollowLatheProfile(pts, shellThickness, isLampshade = false, subdivideOuter = false, THREE = globalThis.THREE) {
+export function buildHollowLatheProfile(pts, shellThickness, optionsOrIsLampshade = false, subdivideOuter = false, THREE = globalThis.THREE) {
   if (!pts || pts.length < 2) return [];
-  const thickness = Math.max(0.4, shellThickness || 1.2);
+  const opts = typeof optionsOrIsLampshade === 'object' && optionsOrIsLampshade !== null
+    ? optionsOrIsLampshade
+    : { openBottom: Boolean(optionsOrIsLampshade), subdivideOuter: Boolean(subdivideOuter) };
+  const useSub = Boolean(opts.subdivideOuter ?? subdivideOuter);
   let sorted = normalizeLatheProfile2D(pts).sort((a, b) => a.y - b.y);
-  if (subdivideOuter) {
-    sorted = subdivideLatheProfile2D(sorted, 1.0);
-  }
-
-  const minY = sorted[0].y;
-  const maxY = sorted[sorted.length - 1].y;
-  const H = Math.max(1, maxY - minY);
-  const floorT = Math.min(H * 0.9, Math.max(0.8, thickness));
-  const latheProfile = [];
-
-  const addPt = (r, y, isOuter = false) => {
-    const v = THREE?.Vector2 ? new THREE.Vector2(r, y) : { x: r, y, clone() { return { x: this.x, y: this.y, isOuter: this.isOuter, clone: this.clone }; } };
-    v.isOuter = isOuter;
-    latheProfile.push(v);
-  };
-
-  if (isLampshade) {
-    const bottomOuter = sorted[0], topOuter = sorted[sorted.length - 1];
-    for (let i = 0; i < sorted.length; i++) addPt(sorted[i].r, sorted[i].y, true);
-    addPt(Math.max(0.8, topOuter.r - thickness), topOuter.y, false);
-    for (let i = sorted.length - 1; i >= 0; i--) addPt(Math.max(0.8, sorted[i].r - thickness), sorted[i].y, false);
-    addPt(bottomOuter.r, bottomOuter.y, false);
-  } else {
-    addPt(0.01, minY, false);
-    for (let i = 0; i < sorted.length; i++) addPt(sorted[i].r, sorted[i].y, true);
-    const topOuter = sorted[sorted.length - 1];
-    addPt(Math.max(0.8, topOuter.r - thickness), topOuter.y, false);
-    for (let i = sorted.length - 1; i >= 0; i--) {
-      addPt(Math.max(0.8, sorted[i].r - thickness), Math.max(minY + floorT, sorted[i].y), false);
-    }
-    addPt(0.01, minY + floorT, false);
-  }
-  return latheProfile;
+  if (useSub) sorted = subdivideLatheProfile2D(sorted, 1.0);
+  return buildHollowLathePoints(sorted, shellThickness, opts, THREE);
 }
 
 /**

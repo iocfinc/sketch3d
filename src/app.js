@@ -7,7 +7,7 @@ import { buildPartGeometry, buildStandoffMeshes } from './geometry/meshBuilder.j
 import { createPipelineCache, evaluatePartWithCache } from './geometry/pipelineCache.js';
 import { DATUM_PLANES, transformGeometryToPlane } from './canvas/planeSelector.js';
 import { PRESETS } from './config/presets.js';
-import { applyScaleModeToGeometry, getExportFilename } from './geometry/testScale.js';
+import { buildScaledPartGeometry, createScaledProofPart, getExportFilename } from './geometry/testScale.js';
 import { extractPrintableTriangles, checkManifoldEdges, buildBinarySTLBuffer, downloadSTL, estimateFilamentMass } from './export/stlExporter.js';
 import { exportThreeMFFile, DRYING_NOTIFICATION, resolveAutoSlicerProfile } from './export/threemfExporter.js';
 import { computeThreeMFItemPlacements } from './export/threemfLayout.js';
@@ -18,7 +18,7 @@ import { initToolpathControls } from './view/toolpathControls.js';
 import { initStage1CoordControls } from './view/stage1CoordControls.js';
 import { initStage345Controls } from './view/stage345Controls.js';
 import { initStageRouter } from './ui/stageRouter.js';
-import { PROFILE_SUMMARIES, getActiveFilamentMaterial, getPartEffectiveHeightMm, syncPitchReadout, syncBedContactStatus, syncAutoSlicerProfile, syncPrinterFitBadge } from './ui/stageTelemetry.js';
+import { PROFILE_SUMMARIES, getActiveFilamentMaterial, getPartEffectiveHeightMm, syncPitchReadout, syncBedContactStatus, syncOverhangStatus, syncAutoSlicerProfile, syncPrinterFitBadge, syncProofScaleButtons } from './ui/stageTelemetry.js';
 import { migrateProjectV1ToV2, serializeProjectV2 } from './utils/projectMigration.js';
 
 const MAX_HEIGHT_MM = 256;
@@ -100,12 +100,12 @@ function rebuild3DMesh() {
     if (!p.points || p.points.length < 2) return;
     let cache = partCaches.get(p.id);
     if (!cache) { cache = createPipelineCache(); partCaches.set(p.id, cache); }
-    let geom = evaluatePartWithCache(p, cache, {}, THREE).geometry || buildPartGeometry(p, THREE);
+    const evalPt = (pt) => evaluatePartWithCache(pt, pt === p ? cache : createPipelineCache(), {}, THREE).geometry;
+    let geom = state.scaleMode === 'full' ? evalPt(p) : buildScaledPartGeometry(p, state.scaleMode, evalPt);
     if (!geom) return;
     if (p.type !== 'revolve' && p.sketchPlane && p.sketchPlane !== 'XY' && DATUM_PLANES[p.sketchPlane]) {
       transformGeometryToPlane(geom, DATUM_PLANES[p.sketchPlane], THREE);
     }
-    if (state.scaleMode !== 'full') geom = applyScaleModeToGeometry(geom, state.scaleMode);
     const isClear = p.materialTag === 'clear' || (p.shellEnabled && p.shellMode === 'vase_proxy');
     const mat = new THREE.MeshStandardMaterial({
       color: p.color, roughness: isClear ? 0.15 : 0.35, metalness: isClear ? 0.05 : 0.15,
@@ -119,7 +119,7 @@ function rebuild3DMesh() {
     geom.computeBoundingBox();
     const b = geom.boundingBox;
     meshBounds.push({ minX: b.min.x, maxX: b.max.x, minY: -b.max.z, maxY: -b.min.z });
-    buildStandoffMeshes(p, mat).forEach(sm => { sm.userData.partIndex = idx; partsGroup.add(sm); });
+    buildStandoffMeshes(state.scaleMode === 'mini' || state.scaleMode === 'half' ? createScaledProofPart(p, state.scaleMode) : p, mat).forEach(sm => { sm.userData.partIndex = idx; partsGroup.add(sm); });
     if (p.twistDeg === 0 && p.type === 'extrude' && (!p.texturePattern || p.texturePattern === 'none') && !p.splitMeta) {
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geom),
         new THREE.LineBasicMaterial({ color: idx === state.activePartIndex ? 0x73E6F1 : 0x3b4252, transparent: true, opacity: 0.45 }));
@@ -146,14 +146,14 @@ function rebuild3DMesh() {
     dimOverlay.textContent = 'Size: -- × -- × -- mm';
     estimateOverlay.textContent = `~-- g ${matLabel}`;
     syncPrinterFitBadge(fitBadge, null, state.printerProfile);
-    syncPitchReadout(state, activePart()); syncBedContactStatus([], state); viewport3D.renderNow?.();
+    syncPitchReadout(state, activePart()); syncBedContactStatus([], state); syncOverhangStatus([]); viewport3D.renderNow?.();
     return;
   }
   const w = (fullBox.max.x - fullBox.min.x).toFixed(1), d = (fullBox.max.z - fullBox.min.z).toFixed(1), h = (fullBox.max.y - fullBox.min.y).toFixed(1);
   dimOverlay.textContent = `Size: ${w} × ${d} × ${h} mm`;
   estimateOverlay.textContent = `~${estimateFilamentMass(state.parts, meshes, { material: matLabel }).toFixed(1)} g ${matLabel}`;
   syncPrinterFitBadge(fitBadge, { w, d, h }, state.printerProfile);
-  syncPitchReadout(state, activePart()); syncBedContactStatus(meshes, state); viewport3D.renderNow?.();
+  syncPitchReadout(state, activePart()); syncBedContactStatus(meshes, state); syncOverhangStatus(meshes); viewport3D.renderNow?.();
 }
 
 const updateCameraTarget = () => viewport3D.updateCamera(Math.min((activePart().baseZ || 0) + getPartEffectiveHeightMm(activePart()) * 0.45, 115));
@@ -282,6 +282,7 @@ function applyMigratedProject(v2, isPreset = false) {
   const printer = getPrinterProfile(state.printerProfile);
   viewport3D.setBedDimensions?.(printer.bedWidthMm, printer.maxHeightMm);
   stageRouter?.syncPrintTargets?.(state);
+  syncProofScaleButtons(state.scaleMode);
   $('slicerProfileSelect').value = state.slicerProfile;
   $('slicerProfileSummary').textContent = PROFILE_SUMMARIES[state.slicerProfile] || '';
   setMode('edit'); syncControlsFromActivePart(); sketch2D.draw(); rebuild3DMesh(); updateCameraTarget();
@@ -294,12 +295,10 @@ function loadPreset(name) {
 }
 
 function setProofScaleMode(mode) {
-  state.scaleMode = mode; $('proofScaleSelect').value = mode;
-  [['scaleFullBtn', 'full'], ['scaleMiniBtn', 'mini'], ['scaleSwatchBtn', 'swatch']].forEach(([id, m]) => {
-    $(id).className = mode === m ? 'text-[10px] font-bold px-2 py-1 rounded-md bg-[#FEFF00] text-[#020203]' : 'text-[10px] font-semibold px-2 py-1 rounded-md text-zinc-300';
-  });
+  state.scaleMode = mode;
+  const label = syncProofScaleButtons(mode);
   rebuild3DMesh(); updateCameraTarget();
-  showToast(mode === 'mini' ? '40% Mini Proof (Decoupled Relief)' : mode === 'swatch' ? '35mm Swatch (1:1 Ring)' : '100% Full Scale');
+  showToast(label);
 }
 
 function exportSTLFile() {
@@ -467,7 +466,7 @@ $('slicerProfileSelect').addEventListener('change', (e) => {
   $('slicerProfileSummary').textContent = PROFILE_SUMMARIES[state.slicerProfile] || '';
   rebuild3DMesh(); if (state.slicerProfile === 'clear_glass') showToast(DRYING_NOTIFICATION);
 });
-[['scaleFullBtn', 'full'], ['scaleMiniBtn', 'mini'], ['scaleSwatchBtn', 'swatch']].forEach(([id, m]) => $(id).addEventListener('click', () => setProofScaleMode(m)));
+[['scaleFullBtn', 'full'], ['scaleMiniBtn', 'mini'], ['scaleHalfBtn', 'half'], ['scaleSwatchBtn', 'swatch']].forEach(([id, m]) => $(id).addEventListener('click', () => setProofScaleMode(m)));
 $('proofScaleSelect').addEventListener('change', (e) => setProofScaleMode(e.target.value));
 
 $('wireframeBtn').addEventListener('click', (e) => { state.wireframe = !state.wireframe; e.currentTarget.className = `brand-btn text-[11px] font-${state.wireframe ? 'bold bg-[#73E6F1] text-[#020203]' : 'semibold bg-[#14141d] border border-[#2a2a3c] text-[#73E6F1]'} px-2 py-1 rounded-lg`; rebuild3DMesh(); });

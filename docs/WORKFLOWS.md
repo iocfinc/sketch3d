@@ -38,7 +38,8 @@
 ## 4. Volumetric Filament Mass & Bed Contact (`src/export/stlExporter.js`)
 
 - **Signed-Volume Estimation:** `estimateFilamentMass(parts, meshes, { material })` computes exact signed triangle mesh volume (using triangle indices without double-counting) so `Shell: On` (`hollow`) accurately evaluates `outer_volume - inner_cavity_volume`, strictly less than the equivalent `Shell: Off` solid volume using consistent filament density (`PLA = 1.24 g/cm³`, `PETG = 1.27 g/cm³`, `ABS = 1.04 g/cm³`).
-- **`Z = 0` Flat-Base Contact Check:** `analyzeBedContact(meshes)` sums XZ-projected area of triangles resting within `0.25 mm` of `minY` (`Z = 0`) and flags low-contact models (e.g. point-base `Christmas Bauble`) in Stage 5 `#bedContactWarning`.
+- **`Z = 0` Flat-Base Contact & Overhang `<= 45°` Checks (`ISSUE-009`, `ISSUE-019`):** `analyzeBedContact(meshes)` sums XZ-projected area of triangles resting within `0.25 mm` of `minY` (`Z = 0`) and flags low-contact models in `#bedContactWarning`. Alongside it, `analyzeMeshOverhangs(meshes)` measures the peak downward normal angle from vertical across all non-bottom (`z > zMin + 0.25 mm`) triangles and updates `#overhangWarning` (`✓ Support-Free (<= 45°)` vs `⚠ Overhang > 45° (Supports Needed)` with peak angle).
+- **Support-Free Christmas Tree, Solid Apex Cap & Scale-Safe Proofing (`ISSUE-018`):** `PRESETS.tree` enforces `<= 45°` (`|ΔR / ΔZ| <= 1.0`) tier undersides and a blunt `R >= 2.5–3.5 mm` finial apex; `buildHollowLathePoints` (`src/geometry/revolveTool.js`) caps tapered closed-apex cavities `12–15 mm` below the apex with a `<= 42°` conical internal roof and safe `R >= 2.5 mm` finial tip guard; and `createScaledProofPart` / `buildScaledPartGeometry` (`src/geometry/testScale.js`) re-shell `40% Mini` and `50% Proof` exports with `>= 1.2 mm` minimum wall thickness.
 
 ---
 

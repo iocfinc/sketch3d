@@ -287,21 +287,29 @@ export function build3DModelXml(parts, meshes, slicerTarget = 'bambu_studio', pr
   meshData.forEach((item, idx) => {
     let verticesXml = '';
     let trianglesXml = '';
-    let vIdx = 0;
+    const vMap = new Map();
+    let vCount = 0;
     const pl = placements[idx] || { tx: printer.bedCenter.x, ty: printer.bedCenter.y, tz: 0 };
     const zBase = unnestShells ? item.minZ : groundZ;
 
+    const fmtCoord = (v) => (Math.abs(v) < 0.0005 ? '0.000' : v.toFixed(3));
+    const addVert = (pt) => {
+      const x = fmtCoord(pt.x), y = fmtCoord(pt.y), z = fmtCoord(pt.z - zBase);
+      const key = `${x}|${y}|${z}`;
+      let vIdx = vMap.get(key);
+      if (vIdx === undefined) {
+        vIdx = vCount++;
+        vMap.set(key, vIdx);
+        verticesXml += `        <vertex x="${x}" y="${y}" z="${z}"/>\n`;
+      }
+      return vIdx;
+    };
+
     item.tris.forEach(([p1, p2, p3]) => {
-      const c1 = { x: p1.x.toFixed(3), y: p1.y.toFixed(3), z: (p1.z - zBase).toFixed(3) };
-      const c2 = { x: p2.x.toFixed(3), y: p2.y.toFixed(3), z: (p2.z - zBase).toFixed(3) };
-      const c3 = { x: p3.x.toFixed(3), y: p3.y.toFixed(3), z: (p3.z - zBase).toFixed(3) };
-
-      verticesXml += `        <vertex x="${c1.x}" y="${c1.y}" z="${c1.z}"/>\n`;
-      verticesXml += `        <vertex x="${c2.x}" y="${c2.y}" z="${c2.z}"/>\n`;
-      verticesXml += `        <vertex x="${c3.x}" y="${c3.y}" z="${c3.z}"/>\n`;
-
-      trianglesXml += `        <triangle v1="${vIdx}" v2="${vIdx + 1}" v3="${vIdx + 2}"/>\n`;
-      vIdx += 3;
+      const i1 = addVert(p1), i2 = addVert(p2), i3 = addVert(p3);
+      if (i1 !== i2 && i2 !== i3 && i1 !== i3) {
+        trianglesXml += `        <triangle v1="${i1}" v2="${i2}" v3="${i3}"/>\n`;
+      }
     });
 
     objectsXml += `    <object id="${item.id}" type="model" name="${escapeXmlAttr(item.name)}">\n` +

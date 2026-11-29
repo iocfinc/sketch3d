@@ -180,7 +180,7 @@ export const TOOL_DEFINITIONS = [
         renderMultiview: { type: 'boolean' },
         outputImagePath: { type: 'string', minLength: 1 },
         printerProfile: { type: 'string', enum: ['bambu_a1', 'bambu_a1_mini', 'orca_generic'] },
-        scaleMode: { type: 'string', enum: ['full', 'mini', 'swatch'] },
+        scaleMode: { type: 'string', enum: ['full', 'mini', 'half', 'swatch'] },
         project: { type: 'object' }
       }
     }
@@ -202,7 +202,7 @@ export const TOOL_DEFINITIONS = [
         slicerTarget: { type: 'string', enum: ['bambu_studio', 'orcaslicer'] },
         printerProfile: { type: 'string', enum: ['bambu_a1', 'bambu_a1_mini', 'orca_generic'] },
         slicerProfile: { type: 'string', enum: ['auto', 'standard', 'multi_perimeter', 'vase', 'basket_weave_arachne', 'clear_glass', 'lfam'] },
-        scaleMode: { type: 'string', enum: ['full', 'mini', 'swatch'] },
+        scaleMode: { type: 'string', enum: ['full', 'mini', 'half', 'swatch'] },
         nozzleDiameter: { type: 'number', enum: [0.4, 0.6] },
         toolpathPrimitive: { type: 'string', enum: ['standard', 'thick', 'arc', 'wiggle'] },
         useDonor: { type: 'boolean' },

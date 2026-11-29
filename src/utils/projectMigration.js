@@ -12,7 +12,7 @@ const VALID_MATERIALS = new Set(['opaque', 'clear']);
 const VALID_POLYMERS = new Set(['PLA', 'PETG', 'ABS']);
 const VALID_PROFILES = new Set(['poly', 'bezier', 'freehand']);
 const VALID_PLANES = new Set(['XY', 'XZ', 'YZ']);
-const VALID_SCALE_MODES = new Set(['full', 'mini', 'swatch']);
+const VALID_SCALE_MODES = new Set(['full', 'mini', 'half', 'swatch']);
 const VALID_SLICER_TARGETS = new Set(['bambu_studio', 'orcaslicer']);
 const VALID_PRINTER_PROFILES = new Set(['bambu_a1', 'bambu_a1_mini', 'orca_generic']);
 

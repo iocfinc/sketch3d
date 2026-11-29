@@ -230,6 +230,65 @@ export function analyzeBedContact(meshes, zTolMm = 0.25) {
 }
 
 /**
+ * Computes maximum overhang angle from vertical across all non-bottom (z > zMin + eps) mesh faces.
+ * In Three.js Y-up coordinates, Y corresponds to printer Z height and outward downward normals (ny < 0)
+ * measure overhang angle atan2(-ny, hypot(nx, nz)) from vertical.
+ * @param {Array<THREE.Mesh|{geometry:any}>} meshes
+ * @param {number} [zEpsMm=0.25]
+ * @param {number} [maxSupportFreeDeg=45]
+ * @returns {{ maxOverhangDeg: number, over45Count: number, over45AreaMm2: number, supportFree: boolean, totalNonBottomFaces: number }}
+ */
+export function analyzeMeshOverhangs(meshes, zEpsMm = 0.25, maxSupportFreeDeg = 45.0) {
+  const valid = (meshes || []).filter(m => !m?.userData?.isThermalGuide && m?.geometry?.attributes?.position?.count >= 3);
+  if (valid.length === 0) {
+    return { maxOverhangDeg: 0, over45Count: 0, over45AreaMm2: 0, supportFree: true, totalNonBottomFaces: 0 };
+  }
+  let minY = Infinity;
+  valid.forEach((m) => {
+    m.geometry.computeBoundingBox?.();
+    if (m.geometry.boundingBox) minY = Math.min(minY, m.geometry.boundingBox.min.y);
+  });
+  if (minY === Infinity) minY = 0;
+
+  let maxOverhangDeg = 0, over45Count = 0, over45AreaMm2 = 0, totalNonBottomFaces = 0;
+  valid.forEach((m) => {
+    const pos = m.geometry.attributes.position;
+    const idx = m.geometry.index ? m.geometry.index.array : null;
+    const triCount = idx ? Math.floor(idx.length / 3) : Math.floor(pos.count / 3);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
+      const ax = pos.getX(i0), ay = pos.getY(i0), az = pos.getZ(i0);
+      const bx = pos.getX(i1), by = pos.getY(i1), bz = pos.getZ(i1);
+      const cx = pos.getX(i2), cy = pos.getY(i2), cz = pos.getZ(i2);
+      if (Math.max(ay, by, cy) <= minY + zEpsMm) continue;
+      const abx = bx - ax, aby = by - ay, abz = bz - az;
+      const acx = cx - ax, acy = cy - ay, acz = cz - az;
+      const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-4) continue;
+      totalNonBottomFaces++;
+      const uny = ny / len;
+      if (uny < -1e-4) {
+        const horiz = Math.hypot(nx / len, nz / len);
+        const angDeg = (Math.atan2(-uny, horiz) * 180) / Math.PI;
+        if (angDeg > maxOverhangDeg) maxOverhangDeg = angDeg;
+        if (angDeg > maxSupportFreeDeg + 0.05) {
+          over45Count++;
+          over45AreaMm2 += 0.5 * len;
+        }
+      }
+    }
+  });
+  return {
+    maxOverhangDeg: +maxOverhangDeg.toFixed(1),
+    over45Count,
+    over45AreaMm2: +over45AreaMm2.toFixed(1),
+    supportFree: maxOverhangDeg <= maxSupportFreeDeg + 0.05,
+    totalNonBottomFaces
+  };
+}
+
+/**
  * Computes estimated filament mass using exact signed mesh volume (no double counting)
  * and consistent wall/solid density across Shell: On and Shell: Off.
  * @param {Array<Object>} parts
