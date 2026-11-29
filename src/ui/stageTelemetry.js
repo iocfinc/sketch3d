@@ -5,7 +5,7 @@
  * Z=0 bed-contact safety banner, and auto-derived slicer profile in sync.
  */
 
-import { analyzeBedContact } from '../export/stlExporter.js';
+import { analyzeBedContact, analyzeMeshOverhangs } from '../export/stlExporter.js';
 import { resolveAutoSlicerProfile } from '../export/threemfExporter.js';
 import { getPrinterProfile, checkBoundsFitPrinter } from '../export/printerProfile.js';
 
@@ -42,7 +42,7 @@ export function getPartEffectiveHeightMm(part) {
 export function syncPitchReadout(state, part) {
   const el = document.getElementById('texturePitchVal');
   if (!el || !part) return;
-  const h = getPartEffectiveHeightMm(part) * (state?.scaleMode === 'mini' ? 0.4 : 1);
+  const h = getPartEffectiveHeightMm(part) * (state?.scaleMode === 'mini' ? 0.4 : (state?.scaleMode === 'half' ? 0.5 : 1));
   const w = Math.max(1, Number(part.textureFreq || 24));
   el.textContent = `Pitch: ${(h / w).toFixed(2)} mm (${h.toFixed(1)}/${w})`;
 }
@@ -66,6 +66,44 @@ export function syncBedContactStatus(meshes, state = null) {
   el.className = c.isLowContact && !brimOn
     ? 'text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#FEFF00]/60 bg-[#FEFF00]/15 text-[#FEFF00]'
     : 'text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]';
+}
+
+export function syncOverhangStatus(meshes) {
+  const el = document.getElementById('overhangWarning');
+  if (!el) return null;
+  if (!meshes || meshes.length === 0) {
+    el.textContent = 'Overhang (<= 45°): --';
+    el.className = 'text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#1e1e2a] bg-[#07070b] text-zinc-400';
+    return null;
+  }
+  const o = analyzeMeshOverhangs(meshes);
+  el.textContent = o.supportFree
+    ? `✓ Support-Free (<= 45°) · Peak ${o.maxOverhangDeg.toFixed(1)}°`
+    : `⚠ Overhang > 45° (Supports Needed) · Peak ${o.maxOverhangDeg.toFixed(1)}°`;
+  el.className = o.supportFree
+    ? 'text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]'
+    : 'text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#FEFF00]/60 bg-[#FEFF00]/15 text-[#FEFF00]';
+  return o;
+}
+
+const SCALE_TOASTS = {
+  mini: '40% Mini Proof (Re-shelled >= 1.2mm Wall)',
+  half: '50% Proof Print (Re-shelled >= 1.2mm Wall)',
+  swatch: '35mm Swatch (1:1 Ring)',
+  full: '100% Full Scale'
+};
+
+export function syncProofScaleButtons(mode) {
+  const sel = document.getElementById('proofScaleSelect');
+  if (sel) sel.value = mode;
+  [['scaleFullBtn', 'full'], ['scaleMiniBtn', 'mini'], ['scaleHalfBtn', 'half'], ['scaleSwatchBtn', 'swatch']].forEach(([id, m]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.className = mode === m
+      ? 'text-[10px] font-bold px-1.5 py-1 rounded-md bg-[#FEFF00] text-[#020203]'
+      : 'text-[10px] font-semibold px-1.5 py-1 rounded-md text-zinc-300';
+  });
+  return SCALE_TOASTS[mode] || SCALE_TOASTS.full;
 }
 
 export function syncAutoSlicerProfile(state, force = false) {

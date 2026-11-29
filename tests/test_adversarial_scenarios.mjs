@@ -405,20 +405,20 @@ const treeResults = await evalInPage(`(async () => {
   const { buildRevolveGeometry } = await import('./src/geometry/meshBuilder.js');
   const { auditRevolveOverhangs } = await import('./src/geometry/revolveTool.js');
 
-  // 3-tiered conical tree profile with 45° chamfer undercuts
+  // 3-tiered support-free conical tree profile with <=45° branch undersides & blunt finial
   const treeProfile = [
     { r: 45, y: 0 },
-    { r: 32, y: 30 },
-    { r: 38, y: 30 }, // Tier 1 undercut
-    { r: 24, y: 60 },
-    { r: 30, y: 60 }, // Tier 2 undercut
-    { r: 12, y: 90 },
-    { r: 16, y: 90 }, // Tier 3 undercut
-    { r: 0.5, y: 110 } // Apex star tip
+    { r: 36, y: 26 },
+    { r: 42, y: 35 }, // Tier 1 <= 45° slope (~33.7°)
+    { r: 27, y: 58 },
+    { r: 33, y: 67 }, // Tier 2 <= 45° slope (~33.7°)
+    { r: 16, y: 88 },
+    { r: 21, y: 95 }, // Tier 3 <= 45° slope (~35.5°)
+    { r: 3.2, y: 110 } // Blunt apex finial (R >= 2.5mm)
   ];
 
   // Audit overhang slopes before revolve
-  const audit = auditRevolveOverhangs(treeProfile, 55);
+  const audit = auditRevolveOverhangs(treeProfile, 45);
 
   // Build 3D mesh with wave texture for branch needles
   const treePart = {
@@ -426,8 +426,8 @@ const treeResults = await evalInPage(`(async () => {
     isClosed: false,
     shellEnabled: false,
     texturePattern: 'wave',
-    textureDepth: 1.0,
-    textureFreq: 32
+    textureDepth: 0.5,
+    textureFreq: 18
   };
 
   const geom = buildRevolveGeometry(treePart);
@@ -439,6 +439,7 @@ const treeResults = await evalInPage(`(async () => {
 
   return {
     overhangWarnings: audit.warnings.length,
+    maxOverhangDeg: audit.maxOverhangDeg,
     width,
     depth,
     height,
@@ -446,7 +447,7 @@ const treeResults = await evalInPage(`(async () => {
   };
 })()`);
 
-assert(treeResults.overhangWarnings === 0, 'Tree 45° branch undercuts pass overhang audit (zero warnings > 55°)', `Warnings: ${treeResults.overhangWarnings}`);
+assert(treeResults.overhangWarnings === 0 && treeResults.maxOverhangDeg <= 45, 'Tree branch undersides pass support-free overhang audit (<= 45°)', `Warnings: ${treeResults.overhangWarnings}, Max: ${treeResults.maxOverhangDeg}°`);
 assert(treeResults.fitsBambuA1, 'Tree fits entirely within Bambu Lab A1 build envelope (256x256x256mm)', `Size: ${treeResults.width.toFixed(1)} × ${treeResults.depth.toFixed(1)} × ${treeResults.height.toFixed(1)} mm`);
 assert(treeResults.height > 105 && treeResults.height < 115, 'Tree reaches full 110mm height with apex star tip', `Height: ${treeResults.height.toFixed(1)}mm`);
 

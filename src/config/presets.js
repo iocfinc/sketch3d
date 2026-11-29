@@ -256,13 +256,13 @@ export const PRESETS = {
     isClosed: false,
     points: [
       { x: 45, y: 0 },
-      { x: 32, y: -30 },
-      { x: 38, y: -30 },
-      { x: 24, y: -60 },
-      { x: 30, y: -60 },
-      { x: 12, y: -90 },
-      { x: 16, y: -90 },
-      { x: 0.5, y: -110 }
+      { x: 36, y: -26 },
+      { x: 42, y: -35 },
+      { x: 27, y: -58 },
+      { x: 33, y: -67 },
+      { x: 16, y: -88 },
+      { x: 21, y: -95 },
+      { x: 3.2, y: -110 }
     ],
     holes: [],
     cutouts: [],
@@ -272,8 +272,8 @@ export const PRESETS = {
     cornerRadius: 0,
     shellEnabled: false,
     texturePattern: 'wave',
-    textureDepth: 1.0,
-    textureFreq: 32,
+    textureDepth: 0.5,
+    textureFreq: 18,
     color: '#00E56D'
   },
 

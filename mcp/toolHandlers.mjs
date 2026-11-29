@@ -22,7 +22,7 @@ import { createLinkedOffsetClone } from '../src/geometry/offsetClone.js';
 import { getExportFilename } from '../src/geometry/testScale.js';
 import {
   extractPrintableTriangles, checkManifoldEdges, buildBinarySTLBuffer,
-  estimateFilamentMass, analyzeBedContact
+  estimateFilamentMass, analyzeBedContact, analyzeMeshOverhangs
 } from '../src/export/stlExporter.js';
 import { buildThreeMFBuffer, getTextureFidelityMetadata, resolveAutoSlicerProfile } from '../src/export/threemfExporter.js';
 import { compileAndValidateGCode, buildGCode3MFBuffer } from '../src/export/gcodeExporter.js';
@@ -221,6 +221,7 @@ async function handleInspectAndRender(session, args) {
   const material = getActiveMaterial(session.state);
   const massGrams = meshes.length > 0 ? +estimateFilamentMass(session.state.parts, meshes, { material }).toFixed(2) : 0;
   const bedContact = analyzeBedContact(meshes);
+  const overhangReport = analyzeMeshOverhangs(meshes);
   const fit = checkBoundsFitPrinter(dims, printer.id);
   const overhangWarnings = session.state.parts.flatMap(p => p.type === 'revolve' ? auditRevolveProfileOverhangs(p.points) : []);
   const v2 = serializeProjectV2(session.state);
@@ -237,7 +238,7 @@ async function handleInspectAndRender(session, args) {
       isWatertight: combinedOpenEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
       triangleCount: triangles.length, volumeMm3: totalVolumeMm3, parts: perPart
     },
-    bedContactReport: bedContact, overhangWarnings, multiviewRender, project: v2
+    bedContactReport: bedContact, overhangReport, overhangWarnings, multiviewRender, project: v2
   };
 }
 
@@ -267,7 +268,7 @@ async function writeBundleExports(session, args, ctx) {
       const gRes = await compileAndValidateGCode(activePart, {
         nozzleDiameter: args.nozzleDiameter ?? 0.4,
         primitive: args.toolpathPrimitive || 'standard',
-        scaleFactor: scaleMode === 'mini' ? 0.5 : 1.0,
+        scaleFactor: (scaleMode === 'mini' || scaleMode === 'half') ? 0.5 : 1.0,
         useDonor: Boolean(args.useDonor),
         printerProfile: printer.id,
         slicerTarget: slicerInfo.id
@@ -338,6 +339,7 @@ async function handleExportPrintBundle(session, args) {
       triangleCount: triangles.length, parts: perPart
     },
     bedContactReport: analyzeBedContact(meshes),
+    overhangReport: analyzeMeshOverhangs(meshes),
     safetyReport: res.safetyReport,
     project: v2
   };

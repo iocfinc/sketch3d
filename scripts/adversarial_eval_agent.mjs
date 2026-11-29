@@ -294,19 +294,19 @@ async function main() {
     },
     {
       id: 'christmas_tree',
-      name: 'Multi-Tiered Christmas Tree (Stepped Lathe)',
+      name: 'Multi-Tiered Christmas Tree (Support-Free <=45° Lathe)',
       part: {
         points: [
-          { x: 45, y: 0 }, { x: 32, y: -30 }, { x: 38, y: -30 },
-          { x: 24, y: -60 }, { x: 30, y: -60 },
-          { x: 12, y: -90 }, { x: 16, y: -90 }, { x: 0.5, y: -110 }
+          { x: 45, y: 0 }, { x: 36, y: -26 }, { x: 42, y: -35 },
+          { x: 27, y: -58 }, { x: 33, y: -67 },
+          { x: 16, y: -88 }, { x: 21, y: -95 }, { x: 3.2, y: -110 }
         ],
         type: 'revolve',
         isClosed: false,
         shellEnabled: false,
         texturePattern: 'wave',
-        textureDepth: 1.0,
-        textureFreq: 32,
+        textureDepth: 0.5,
+        textureFreq: 18,
         color: '#00E56D'
       }
     },
@@ -612,20 +612,20 @@ async function main() {
       status: bW > 68 && bW < 75 && bMass < 35 ? 'PASS' : 'FAIL'
     };
 
-    // 3. Multi-Tiered Tree
+    // 3. Support-Free Multi-Tiered Tree (<= 45° undersides + blunt finial)
     const treeProfile = [
-      { r: 45, y: 0 }, { r: 32, y: 30 }, { r: 38, y: 30 },
-      { r: 24, y: 60 }, { r: 30, y: 60 },
-      { r: 12, y: 90 }, { r: 16, y: 90 }, { r: 0.5, y: 110 }
+      { r: 45, y: 0 }, { r: 36, y: 26 }, { r: 42, y: 35 },
+      { r: 27, y: 58 }, { r: 33, y: 67 },
+      { r: 16, y: 88 }, { r: 21, y: 95 }, { r: 3.2, y: 110 }
     ];
-    const treeAudit = auditRevolveOverhangs(treeProfile, 55);
+    const treeAudit = auditRevolveOverhangs(treeProfile, 45);
     const treePart = {
       points: treeProfile.map(p => ({ x: p.r, y: -p.y })),
       isClosed: false,
       shellEnabled: false,
       texturePattern: 'wave',
-      textureDepth: 1.0,
-      textureFreq: 32
+      textureDepth: 0.5,
+      textureFreq: 18
     };
     const geomTree = buildRevolveGeometry(treePart);
     geomTree.computeBoundingBox();
@@ -634,10 +634,11 @@ async function main() {
     const tH = tBbox.max.y - tBbox.min.y;
     results.tree = {
       overhangWarnings: treeAudit.warnings.length,
+      maxOverhangDeg: treeAudit.maxOverhangDeg,
       widthMm: +tW.toFixed(1),
       heightMm: +tH.toFixed(1),
       fitsA1: tW <= 256 && tH <= 256,
-      status: treeAudit.warnings.length === 0 && tW <= 256 ? 'PASS' : 'FAIL'
+      status: treeAudit.warnings.length === 0 && treeAudit.maxOverhangDeg <= 45 && tW <= 256 ? 'PASS' : 'FAIL'
     };
 
     // 4. Precision Cube

@@ -148,6 +148,8 @@ export function buildRevolveGeometry(part, THREE = globalThis.THREE) {
     lathePts = buildHollowLatheProfileEx(revPts, part.shellThickness, {
       openBottom: isOpenBottom,
       floorThickness: part.floorThickness,
+      topVentMm: part.topVentMm,
+      safeTipRadiusMm: part.safeTipRadiusMm,
       subdivideOuter: hasTex
     }, THREE);
   } else {
@@ -166,34 +168,29 @@ export function buildRevolveGeometry(part, THREE = globalThis.THREE) {
   }
 
   if (lathePts && lathePts.length >= 2) {
-    if (THREE?.LatheGeometry) {
-      geom = new THREE.LatheGeometry(lathePts, latheSegments);
-      const pos = geom.attributes.position;
-      const numPts = lathePts.length;
-      const outerMasks = new Float32Array(pos.count);
-      for (let i = 0; i < pos.count; i++) {
-        outerMasks[i] = (lathePts[i % numPts]?.isOuter) ? 1.0 : 0.0;
+    const positions = [], indices = [], outerMasks = [];
+    const nPts = lathePts.length;
+    for (let s = 0; s < latheSegments; s++) {
+      const th = (s / latheSegments) * Math.PI * 2;
+      const sinT = Math.sin(th), cosT = Math.cos(th);
+      for (let i = 0; i < nPts; i++) {
+        const r = Math.max(0, lathePts[i].x);
+        positions.push(r * sinT, lathePts[i].y, r * cosT);
+        outerMasks.push(lathePts[i].isOuter ? 1.0 : 0.0);
       }
-      geom.setAttribute('aOuterWallMask', new THREE.Float32BufferAttribute(outerMasks, 1));
-    } else {
-      const positions = [], indices = [], outerMasks = [];
-      const nPts = lathePts.length;
-      for (let s = 0; s <= latheSegments; s++) {
-        const th = (s / latheSegments) * Math.PI * 2;
-        const sinT = Math.sin(th), cosT = Math.cos(th);
-        for (let i = 0; i < nPts; i++) {
-          positions.push(lathePts[i].x * sinT, lathePts[i].y, lathePts[i].x * cosT);
-          outerMasks.push(lathePts[i].isOuter ? 1.0 : 0.0);
-        }
-      }
-      for (let s = 0; s < latheSegments; s++) {
-        for (let i = 0; i < nPts - 1; i++) {
-          const a = s * nPts + i, b = (s + 1) * nPts + i, c = (s + 1) * nPts + i + 1, d = s * nPts + i + 1;
-          indices.push(a, b, d, b, c, d);
-        }
-      }
-      geom = createCompatGeometry(positions, null, indices, outerMasks, THREE);
     }
+    for (let s = 0; s < latheSegments; s++) {
+      const sNext = (s + 1) % latheSegments;
+      for (let i = 0; i < nPts - 1; i++) {
+        const r0 = lathePts[i].x, r1 = lathePts[i + 1].x;
+        if (r0 <= 1e-4 && r1 <= 1e-4) continue;
+        const a = s * nPts + i, b = sNext * nPts + i;
+        const c = sNext * nPts + i + 1, d = s * nPts + i + 1;
+        if (r0 > 1e-4) indices.push(a, b, d);
+        if (r1 > 1e-4) indices.push(b, c, d);
+      }
+    }
+    geom = createCompatGeometry(positions, null, indices, outerMasks, THREE);
   }
   if (!geom) return null;
 
