@@ -14,8 +14,6 @@ Primary headless verifier for SKETCH3D `.3mf` exports:
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -26,8 +24,20 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from lot_report import (
+    build_lot_report_from_3mf,
+    validate_lot_report_schema,
+    write_lot_report_sidecars,
+)
 
 LOCK_FILE = Path(tempfile.gettempdir()) / "sketch3d_bambu_studio_cli.lock"
 IGNORE_DATADIRS = ("plugins", "orca_plugins", "cache", "log", "ota", "hms", "certs", "user_backup*", "*.lock")
@@ -207,12 +217,37 @@ def slice_and_verify(args: argparse.Namespace) -> dict[str, Any]:
 
         if slicer == "bambu":
             with _bambu_guardrail():
-                proc = subprocess.run(cmd, capture_output=True, text=True)
+                proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
         else:
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
 
     gcode_fp = out_dir / "plate_1.gcode"
-    gcode_summary = summarize_plate_gcode(gcode_fp.read_text(encoding="utf-8", errors="replace"), out_dir / "plate_1.statistics.json") if gcode_fp.is_file() else {}
+    stats_fp = out_dir / "plate_1.statistics.json"
+    gcode_summary = summarize_plate_gcode(gcode_fp.read_text(encoding="utf-8", errors="replace"), stats_fp) if gcode_fp.is_file() else {}
+    lot_meta = None
+    if not getattr(args, "no_lot_report", False):
+        target_3mf = out_dir / Path(args.out_3mf).name if args.out_3mf and (out_dir / Path(args.out_3mf).name).is_file() else threemf
+        stats_json = json.loads(stats_fp.read_text(encoding="utf-8")) if stats_fp.is_file() else None
+        report = build_lot_report_from_3mf(target_3mf, stats_json=stats_json)
+        if gcode_fp.is_file() and report["orcaslicer_gcode_audit"]["status"] == "not_sliced":
+            from lot_3mf_parser import parse_gcode_metrics
+            gm = parse_gcode_metrics(gcode_fp.read_text(encoding="utf-8", errors="replace"), stats_json=stats_json)
+            report["orcaslicer_gcode_audit"].update({
+                "status": "orca_sliced" if slicer == "orca" else "bambu_sliced",
+                "slicer": slicer,
+                "verdict": "PASS" if proc.returncode == 0 else "FAIL",
+                "print_time_s": gm.get("print_time_s"),
+                "grams": gm.get("grams"),
+                "retracts": gm.get("retracts"),
+                "support_count": gm.get("support_count"),
+                "total_layers": gm.get("total_layers"),
+            })
+            if gm.get("m104"):
+                report["thermal_cooling_profile"]["m104_curve"] = gm["m104"]
+            if gm.get("m106"):
+                report["thermal_cooling_profile"]["m106_curve"].update(gm["m106"])
+        jp, mp = write_lot_report_sidecars(report, out_dir)
+        lot_meta = {"lot_uuid": report["lot_uuid"], "short_uuid": report["short_uuid"], "json_path": str(jp), "md_path": str(mp)}
     return {
         "verdict": "PASS" if proc.returncode == 0 and gcode_fp.is_file() else "FAIL",
         "slicer": slicer,
@@ -221,6 +256,7 @@ def slice_and_verify(args: argparse.Namespace) -> dict[str, Any]:
         "bambu_parity": parity,
         "gcode_path": str(gcode_fp) if gcode_fp.is_file() else None,
         "gcode_summary": gcode_summary,
+        "lot_report": lot_meta,
         "stderr_tail": proc.stderr.splitlines()[-10:],
     }
 
@@ -242,7 +278,14 @@ def _run_self_test() -> int:
             raise AssertionError("Expected Bambu parity failure")
         except ValueError:
             pass
-    print("[PASS] verify_slicer.py --self-test passed (mesh preflight + Bambu parity checks)")
+        rep = build_lot_report_from_3mf(bad_3mf, source="sketch3d", model_id="self_test", profile_id="standard")
+        errs = validate_lot_report_schema(rep)
+        if errs:
+            raise AssertionError(f"LOT_REPORT schema error: {errs}")
+        jp, mp = write_lot_report_sidecars(rep, root)
+        if not jp.is_file() or not mp.is_file():
+            raise AssertionError("LOT_REPORT sidecar emission failed")
+    print("[PASS] verify_slicer.py --self-test passed (mesh preflight + Bambu parity + LOT_REPORT sidecar)")
     return 0
 
 
@@ -260,6 +303,7 @@ def main() -> int:
     p.add_argument("--slice", dest="slice_plate", default="0")
     p.add_argument("--load-settings", action="append", default=[])
     p.add_argument("--load-filaments", action="append", default=[])
+    p.add_argument("--no-lot-report", action="store_true", help="Skip LOT_REPORT sidecar generation")
     p.add_argument("--output", default=None, help="Optional JSON report path")
     args = p.parse_args()
 

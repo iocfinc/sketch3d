@@ -9,7 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { connectCdpSession, launchHeadlessChrome, stopChromeProcess } from './cdpHelper.mjs';
 
 const MIME_TYPES = {
   '.html': 'text/html',
@@ -125,39 +125,14 @@ export async function renderProjectMultiview(v2Project, outputImagePath, rootDir
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   const tempProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'sketch3d-mcp-render-'));
-  const chromeProc = spawn(chromePath, [
-    '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--disable-gpu', '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
-    '--enable-webgl', '--ignore-gpu-blocklist', `--user-data-dir=${tempProfile}`, 'about:blank'
-  ], { stdio: ['ignore', 'pipe', 'pipe'] });
-
-  let ws;
+  let chromeProc = null;
+  let ws = null;
   try {
-    const activePortFile = path.join(tempProfile, 'DevToolsActivePort');
-    let cdpPort = null;
-    for (let i = 0; i < 120 && !cdpPort; i++) {
-      if (fs.existsSync(activePortFile)) cdpPort = parseInt(fs.readFileSync(activePortFile, 'utf-8').split('\n')[0], 10);
-      else await new Promise(r => setTimeout(r, 100));
-    }
-    if (!cdpPort) return { ok: false, reason: 'CDP port failed to open' };
-    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-    ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-    let msgId = 1;
-    const pending = new Map();
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id && pending.has(msg.id)) {
-        const { resolve, reject } = pending.get(msg.id);
-        pending.delete(msg.id);
-        msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-      }
-    };
-    const cdp = (method, params = {}) => new Promise((resolve, reject) => {
-      const id = msgId++;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
+    const launched = await launchHeadlessChrome(chromePath, tempProfile);
+    chromeProc = launched.chrome;
+    const sock = await connectCdpSession(launched.cdpPort);
+    ws = sock.ws;
+    const { cdp } = sock;
     await cdp('Page.enable');
     await cdp('Runtime.enable');
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -172,7 +147,7 @@ export async function renderProjectMultiview(v2Project, outputImagePath, rootDir
       expression: buildRenderScript(v2Project),
       returnByValue: true,
       awaitPromise: true
-    });
+    }, 30000);
     const val = evalRes.result?.value;
     if (!val?.ok || !val.dataUrl) return { ok: false, reason: val?.error || 'Render failed' };
     const outPath = outputImagePath || path.join(os.tmpdir(), `sketch3d_multiview_${Date.now()}.png`);
@@ -180,11 +155,12 @@ export async function renderProjectMultiview(v2Project, outputImagePath, rootDir
     const pngBuf = Buffer.from(val.dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64');
     fs.writeFileSync(outPath, pngBuf);
     return { ok: true, path: outPath, bytes: pngBuf.length, width: 1200, height: 800 };
+  } catch (err) {
+    return { ok: false, reason: err?.message || String(err) };
   } finally {
     try { ws?.close(); } catch (_) {}
-    try { chromeProc.kill('SIGTERM'); } catch (_) {}
-    try { server.close(); } catch (_) {}
-    await new Promise(r => setTimeout(r, 150));
+    await stopChromeProcess(chromeProc);
+    await new Promise(resolve => server.close(() => resolve()));
     try { fs.rmSync(tempProfile, { recursive: true, force: true }); } catch (_) {}
   }
 }
