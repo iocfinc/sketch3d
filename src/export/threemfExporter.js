@@ -27,118 +27,19 @@ import {
   isPartOpenBottom
 } from './threemfLayout.js';
 import { auditTaperCooling } from './taperCoolingAudit.js';
+import { computeCRC32, buildZipBuffer } from './zipBuilder.js';
+import {
+  extractPrintableTriangles,
+  checkManifoldEdges,
+  analyzeBedContact,
+  analyzeMeshOverhangs
+} from './stlExporter.js';
+import { buildLotReport, renderLotReportMarkdown, getLotReportFilenames } from './lotReport.js';
+
+export { computeCRC32, buildZipBuffer };
 
 export const DRYING_NOTIFICATION =
   'Dry Translucent PETG 65°C / 6–8h or Clear PLA 55°C / 4–6h before printing to prevent moisture frosting';
-
-// Precomputed CRC32 Lookup Table
-const CRC_TABLE = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-  let c = i;
-  for (let k = 0; k < 8; k++) {
-    c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-  }
-  CRC_TABLE[i] = c;
-}
-
-export function computeCRC32(bytes) {
-  let crc = 0 ^ (-1);
-  for (let i = 0; i < bytes.length; i++) {
-    crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ bytes[i]) & 0xff];
-  }
-  return (crc ^ (-1)) >>> 0;
-}
-
-/**
- * Builds a valid uncompressed PKZIP ArrayBuffer from an array of file entries.
- * @param {Array<{name: string, data: string|Uint8Array}>} files
- * @returns {ArrayBuffer}
- */
-export function buildZipBuffer(files) {
-  const enc = new TextEncoder();
-  const entries = files.map(f => {
-    const nameBytes = enc.encode(f.name);
-    const dataBytes = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
-    const crc = computeCRC32(dataBytes);
-    return { nameBytes, dataBytes, crc };
-  });
-
-  let localSize = 0;
-  entries.forEach(e => { localSize += 30 + e.nameBytes.length + e.dataBytes.length; });
-
-  let cdSize = 0;
-  entries.forEach(e => { cdSize += 46 + e.nameBytes.length; });
-
-  const totalSize = localSize + cdSize + 22;
-  const buffer = new ArrayBuffer(totalSize);
-  const view = new DataView(buffer);
-  const u8 = new Uint8Array(buffer);
-
-  let offset = 0;
-  const localOffsets = [];
-
-  // Local File Headers + File Data
-  entries.forEach(e => {
-    localOffsets.push(offset);
-    view.setUint32(offset, 0x04034b50, true);
-    view.setUint16(offset + 4, 20, true);
-    view.setUint16(offset + 6, 0x0800, true); // UTF-8
-    view.setUint16(offset + 8, 0, true);      // Stored (no compression)
-    view.setUint16(offset + 10, 0, true);
-    view.setUint16(offset + 12, 0, true);
-    view.setUint32(offset + 14, e.crc, true);
-    view.setUint32(offset + 18, e.dataBytes.length, true);
-    view.setUint32(offset + 22, e.dataBytes.length, true);
-    view.setUint16(offset + 26, e.nameBytes.length, true);
-    view.setUint16(offset + 28, 0, true);
-    offset += 30;
-
-    u8.set(e.nameBytes, offset);
-    offset += e.nameBytes.length;
-
-    u8.set(e.dataBytes, offset);
-    offset += e.dataBytes.length;
-  });
-
-  const cdOffset = offset;
-
-  // Central Directory File Headers
-  entries.forEach((e, idx) => {
-    view.setUint32(offset, 0x02014b50, true);
-    view.setUint16(offset + 4, 20, true);
-    view.setUint16(offset + 6, 20, true);
-    view.setUint16(offset + 8, 0x0800, true);
-    view.setUint16(offset + 10, 0, true);
-    view.setUint16(offset + 12, 0, true);
-    view.setUint16(offset + 14, 0, true);
-    view.setUint32(offset + 16, e.crc, true);
-    view.setUint32(offset + 20, e.dataBytes.length, true);
-    view.setUint32(offset + 24, e.dataBytes.length, true);
-    view.setUint16(offset + 28, e.nameBytes.length, true);
-    view.setUint16(offset + 30, 0, true);
-    view.setUint16(offset + 32, 0, true);
-    view.setUint16(offset + 34, 0, true);
-    view.setUint16(offset + 36, 0, true);
-    view.setUint32(offset + 38, 0, true);
-    view.setUint32(offset + 42, localOffsets[idx], true);
-    offset += 46;
-
-    u8.set(e.nameBytes, offset);
-    offset += e.nameBytes.length;
-  });
-
-  // End of Central Directory (EOCD)
-  view.setUint32(offset, 0x06054b50, true);
-  view.setUint16(offset + 4, 0, true);
-  view.setUint16(offset + 6, 0, true);
-  view.setUint16(offset + 8, entries.length, true);
-  view.setUint16(offset + 10, entries.length, true);
-  view.setUint32(offset + 12, cdSize, true);
-  view.setUint32(offset + 16, cdOffset, true);
-  view.setUint16(offset + 20, 0, true);
-
-  return buffer;
-}
 
 function getSlicerApplication(slicerTarget = 'bambu_studio') {
   return getSlicerTargetInfo(slicerTarget).application;
@@ -342,17 +243,54 @@ export function build3DModelXml(parts, meshes, slicerTarget = 'bambu_studio', pr
     `</model>\n`;
 }
 
-/**
- * Generates binary .3mf archive buffer.
- * @param {Array<Object>} parts
- * @param {Array<THREE.Mesh>} meshes
- * @param {string} [slicerProfile='vase'] 'vase' | 'clear_pla_vase' | 'basket_weave_arachne' | 'clear_glass' | 'lfam'
- * @param {string} [slicerTarget='bambu_studio'] 'bambu_studio' | 'orcaslicer'
- * @param {string} [printerId='bambu_a1']
- * @param {Object} [options={}]
- * @returns {ArrayBuffer}
- */
-export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicerTarget = 'bambu_studio', printerId = 'bambu_a1', options = {}) {
+function countNonManifoldEdges(triangles) {
+  const counts = new Map();
+  const vk = v => `${Math.round(v.x * 100)},${Math.round(v.y * 100)},${Math.round(v.z * 100)}`;
+  for (const t of triangles) {
+    for (const [u, w] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+      const a = vk(u), b = vk(w);
+      const ek = a < b ? `${a}|${b}` : `${b}|${a}`;
+      counts.set(ek, (counts.get(ek) || 0) + 1);
+    }
+  }
+  let nonManifold = 0;
+  counts.forEach(c => { if (c > 2) nonManifold++; });
+  return nonManifold;
+}
+
+function buildMeshDfamSnapshot(meshes) {
+  if (!Array.isArray(meshes) || meshes.length === 0) {
+    return { manifoldReport: null, bedContactReport: null, overhangReport: null };
+  }
+  const { triangles } = extractPrintableTriangles(meshes);
+  const openEdges = checkManifoldEdges(triangles);
+  const nonManifoldEdges = countNonManifoldEdges(triangles);
+  return {
+    manifoldReport: {
+      openEdges,
+      nonManifoldEdges,
+      isWatertight: openEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
+      triangleCount: triangles.length
+    },
+    bedContactReport: analyzeBedContact(meshes),
+    overhangReport: analyzeMeshOverhangs(meshes)
+  };
+}
+
+function triggerTextDownload(content, filename, mimeType = 'text/plain') {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function prepareThreeMFArchive(parts, meshes, slicerProfile = 'vase', slicerTarget = 'bambu_studio', printerId = 'bambu_a1', options = {}) {
   const target = normalizeSlicerTarget(slicerTarget);
   const slicerApplication = getSlicerApplication(target);
   const printer = getPrinterProfile(printerId);
@@ -398,8 +336,25 @@ export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicer
     ? [{ objectId: 1, minZ: taperAudit.recommendedConfig?.fineLayerStartZMm ?? Math.round(taperAudit.heightMm * 0.64), maxZ: Math.ceil(taperAudit.heightMm), layerHeight: 0.12 }]
     : [];
   const layerRangesXml = buildLayerConfigRangesXml(options?.layerConfigRanges ?? defaultRanges);
+  const dfamSnap = options?.lotReport ? null : buildMeshDfamSnapshot(meshes);
+  const lotReport = options?.lotReport || buildLotReport({
+    parts: partList,
+    meshes,
+    projectSettings,
+    taperAudit,
+    manifoldReport: dfamSnap?.manifoldReport,
+    bedContactReport: dfamSnap?.bedContactReport,
+    overhangReport: dfamSnap?.overhangReport,
+    slicerProfile: effectiveProfile,
+    slicerTarget: target,
+    printerProfile: printer.id,
+    scaleMode: options?.scaleMode || 'full',
+    modelId: options?.modelId,
+    sourceUri: options?.sourceUri
+  });
   const modelSummary = {
-    version: '1.0.0', slicerTarget: target, slicerApplication,
+    version: '1.0.0', lotUuid: lotReport.lot_uuid, sourceUri: lotReport.source_uri,
+    slicerTarget: target, slicerApplication,
     printerProfile: printer.id, printerModel: printer.name,
     unnestShells: Boolean(options?.unnestShells), openBottomGlobal: Boolean(globalOpenBottom),
     taperCoolingAudit: taperAudit ? {
@@ -424,10 +379,26 @@ export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicer
     { name: '3D/3dmodel.model', data: modelXml },
     { name: 'Metadata/project_settings.config', data: JSON.stringify(projectSettings, null, 2) },
     { name: 'Metadata/model_settings.config', data: modelSettingsXml },
-    { name: 'Metadata/sketch3d_model.config', data: JSON.stringify(modelSummary, null, 2) }
+    { name: 'Metadata/sketch3d_model.config', data: JSON.stringify(modelSummary, null, 2) },
+    { name: 'Metadata/sketch3d_lot_report.config', data: JSON.stringify(lotReport, null, 2) }
   ];
   if (layerRangesXml) files.push({ name: 'Metadata/layer_config_ranges.xml', data: layerRangesXml });
 
+  return { files, lotReport, effectiveProfile, printer, target };
+}
+
+/**
+ * Generates binary .3mf archive buffer.
+ * @param {Array<Object>} parts
+ * @param {Array<THREE.Mesh>} meshes
+ * @param {string} [slicerProfile='vase'] 'vase' | 'clear_pla_vase' | 'basket_weave_arachne' | 'clear_glass' | 'lfam'
+ * @param {string} [slicerTarget='bambu_studio'] 'bambu_studio' | 'orcaslicer'
+ * @param {string} [printerId='bambu_a1']
+ * @param {Object} [options={}]
+ * @returns {ArrayBuffer}
+ */
+export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicerTarget = 'bambu_studio', printerId = 'bambu_a1', options = {}) {
+  const { files } = prepareThreeMFArchive(parts, meshes, slicerProfile, slicerTarget, printerId, options);
   return buildZipBuffer(files);
 }
 
@@ -449,7 +420,7 @@ export function downloadThreeMF(buffer, filename = 'sketch3d_bambu_a1.3mf') {
 }
 
 /**
- * High-level .3MF export action coordinator with drying advisory toast.
+ * High-level .3MF export action coordinator with LOT_REPORT sidecar + drying advisory toast.
  * @param {Array<Object>} parts
  * @param {THREE.Group} partsGroup
  * @param {string} [slicerProfile='vase']
@@ -471,25 +442,38 @@ export function exportThreeMFFile(
   const meshes = partsGroup.children.filter(c => c.isMesh && !c.userData?.isThermalGuide);
   if (meshes.length === 0) {
     showToast('Draw a closed shape first!');
-    return;
+    return null;
   }
 
   const target = normalizeSlicerTarget(slicerTarget);
   const targetLabel = getSlicerTargetInfo(target).label;
   const printer = getPrinterProfile(printerId);
   const effectiveProfile = resolveAutoSlicerProfile(parts, slicerProfile);
-  const buffer = buildThreeMFBuffer(parts, meshes, effectiveProfile, target, printer.id, options);
   let baseFilename = getExportFilename(printer.exportFilePrefix, scaleMode);
   if (baseFilename.endsWith('.stl')) {
     baseFilename = baseFilename.slice(0, -4);
   }
   const filename = `${baseFilename}.3mf`;
+  const archive = prepareThreeMFArchive(parts, meshes, effectiveProfile, target, printer.id, {
+    ...options,
+    scaleMode,
+    modelId: options?.modelId || baseFilename,
+    sourceUri: options?.sourceUri || `sketch3d:${baseFilename}:${effectiveProfile}`
+  });
+  const { lotReport, files } = archive;
+  const sidecars = getLotReportFilenames(lotReport.slug, lotReport.lot_uuid);
+  const buffer = buildZipBuffer(files);
 
+  if (options?.emitSidecars !== false) {
+    triggerTextDownload(JSON.stringify(lotReport, null, 2), sidecars.jsonFilename, 'application/json');
+    triggerTextDownload(renderLotReportMarkdown(lotReport), sidecars.mdFilename, 'text/markdown');
+  }
   downloadThreeMF(buffer, filename);
 
   if (effectiveProfile === 'clear_glass' || effectiveProfile === 'clear_pla_vase') {
-    showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel})! ${DRYING_NOTIFICATION}`);
+    showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel} · Lot ${lotReport.short_uuid})! ${DRYING_NOTIFICATION}`);
   } else {
-    showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel}): ${meshes.length} object${meshes.length > 1 ? 's' : ''} (${effectiveProfile.toUpperCase()})`);
+    showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel} · Lot ${lotReport.short_uuid}): ${meshes.length} object${meshes.length > 1 ? 's' : ''} (${effectiveProfile.toUpperCase()})`);
   }
+  return { filename, lotReport, sidecars };
 }

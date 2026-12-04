@@ -2,6 +2,7 @@
 .DS_Store
 Thumbs.db
 .env*
+!.env.example
 
 # Editor & IDE
 .vscode/
@@ -14,6 +15,9 @@ node_modules/
 dist/
 build/
 .cache/
+.pytest_cache/
+__pycache__/
+*.pyc
 
 # Logs & Dumps
 *.log

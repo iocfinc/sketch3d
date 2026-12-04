@@ -26,8 +26,9 @@ import {
 } from '../src/export/stlExporter.js';
 import { buildThreeMFBuffer, getTextureFidelityMetadata, resolveAutoSlicerProfile } from '../src/export/threemfExporter.js';
 import { auditTaperCooling } from '../src/export/taperCoolingAudit.js';
+import { buildLotReport, renderLotReportMarkdown, getLotReportFilenames } from '../src/export/lotReport.js';
 import { compileAndValidateGCode, buildGCode3MFBuffer } from '../src/export/gcodeExporter.js';
-import { getPrinterProfile, getSlicerTargetInfo, checkBoundsFitPrinter } from '../src/export/printerProfile.js';
+import { getPrinterProfile, getSlicerTargetInfo, checkBoundsFitPrinter, buildSlicerProjectSettings } from '../src/export/printerProfile.js';
 
 export { TOOL_DEFINITIONS, validateToolArgs };
 
@@ -260,7 +261,10 @@ async function writeBundleExports(session, args, ctx) {
         openBottom: args.openBottom,
         taperCooling: args.taperCooling,
         lineWidthMm: args.lineWidthMm,
-        fineUpperLayers: args.fineUpperLayers
+        fineUpperLayers: args.fineUpperLayers,
+        scaleMode,
+        modelId: baseName,
+        lotReport: ctx.lotReport
       }));
       const fPath = path.join(outDir, getExportFilename(baseName, scaleMode).replace(/\.stl$/i, '') + '.3mf');
       fs.writeFileSync(fPath, buf);
@@ -329,8 +333,30 @@ async function handleExportPrintBundle(session, args) {
   const material = getActiveMaterial(session.state);
   const estimatedMassGrams = meshes.length > 0 ? +estimateFilamentMass(session.state.parts, meshes, { material }).toFixed(2) : 0;
 
+  const manifoldReport = {
+    openEdges, nonManifoldEdges,
+    isWatertight: openEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
+    triangleCount: triangles.length, parts: perPart
+  };
+  const bedContactReport = analyzeBedContact(meshes);
+  const overhangReport = analyzeMeshOverhangs(meshes);
+  const taperCoolingReport = auditTaperCooling(session.state.parts, meshes, { slicerProfile: effectiveProfile });
+  const projectSettings = buildSlicerProjectSettings(effectiveProfile, slicerInfo.id, printer.id, {
+    brimEnabled: args.brimEnabled ?? session.state.brimEnabled,
+    brimWidthMm: args.brimWidthMm ?? session.state.brimWidthMm,
+    lineWidthMm: args.lineWidthMm,
+    openBottom: args.openBottom,
+    taperCooling: args.taperCooling ?? (effectiveProfile === 'clear_pla_vase' && taperCoolingReport?.needsTaperedCooling ? taperCoolingReport.recommendedConfig : false)
+  });
+  const lotReportObj = buildLotReport({
+    parts: session.state.parts, meshes, projectSettings, taperAudit: taperCoolingReport,
+    manifoldReport, bedContactReport, overhangReport,
+    slicerProfile: effectiveProfile, slicerTarget: slicerInfo.id, printerProfile: printer.id,
+    scaleMode, modelId: baseName, sourceUri: `sketch3d:${baseName}:${effectiveProfile}`
+  });
+
   const res = await writeBundleExports(session, args, {
-    meshes, triangles, printer, slicerInfo, effectiveProfile, scaleMode, outDir, baseName, nonManifoldEdges, fit
+    meshes, triangles, printer, slicerInfo, effectiveProfile, scaleMode, outDir, baseName, nonManifoldEdges, fit, lotReport: lotReportObj
   });
   if (res.blocked) {
     return {
@@ -339,20 +365,26 @@ async function handleExportPrintBundle(session, args) {
       boundingBoxMm: { ...dims, fitsPrinterBed: fit.fits }
     };
   }
+  let lotMeta = null;
+  if (res.exportedFiles.some(f => f.format === '3mf' || f.format === 'gcode.3mf')) {
+    const names = getLotReportFilenames(lotReportObj.slug, lotReportObj.lot_uuid);
+    const jsonPath = path.join(outDir, names.jsonFilename);
+    const mdPath = path.join(outDir, names.mdFilename);
+    fs.writeFileSync(jsonPath, JSON.stringify(lotReportObj, null, 2), 'utf-8');
+    fs.writeFileSync(mdPath, renderLotReportMarkdown(lotReportObj), 'utf-8');
+    lotMeta = {
+      lot_uuid: lotReportObj.lot_uuid, short_uuid: lotReportObj.short_uuid,
+      slug: lotReportObj.slug, source_uri: lotReportObj.source_uri,
+      jsonPath, mdPath, report: lotReportObj
+    };
+  }
   return {
-    ok: true, stage: 5, projectJsonPath, exportedFiles: res.exportedFiles,
+    ok: true, stage: 5, projectJsonPath, exportedFiles: res.exportedFiles, lotReport: lotMeta,
     slicerTarget: slicerInfo.id, slicerApplication: slicerInfo.application,
     printerProfile: printer.id, slicerProfile: effectiveProfile,
     boundingBoxMm: { ...dims, fitsPrinterBed: fit.fits, envelopeMm: fit.envelopeMm },
     estimatedMassGrams, filamentMaterial: material,
-    manifoldReport: {
-      openEdges, nonManifoldEdges,
-      isWatertight: openEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
-      triangleCount: triangles.length, parts: perPart
-    },
-    bedContactReport: analyzeBedContact(meshes),
-    overhangReport: analyzeMeshOverhangs(meshes),
-    taperCoolingReport: auditTaperCooling(session.state.parts, meshes, { slicerProfile: effectiveProfile }),
+    manifoldReport, bedContactReport, overhangReport, taperCoolingReport,
     safetyReport: res.safetyReport,
     project: v2
   };
