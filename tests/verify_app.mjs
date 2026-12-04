@@ -157,7 +157,42 @@ assert(
 );
 
 const glassProfile = getSlicerProfileSettings('clear_glass');
-assert(glassProfile.fan_min_speed[0] === '0' && glassProfile.sparse_infill_pattern === 'alignedrectilinear', 'Clear Glass profile configures 0% fan and aligned rectilinear infill');
+assert(glassProfile.fan_min_speed[0] === '0' && glassProfile.sparse_infill_pattern === 'alignedrectilinear' && glassProfile.nozzle_temperature[0] === '245',
+  'Clear Glass profile configures 0% fan, aligned rectilinear infill & 245C nozzle untouched');
+
+const clearPlaVaseProfile = getSlicerProfileSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5 });
+const clearPlaVaseOpenProfile = getSlicerProfileSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5, openBottom: true });
+const clearPlaVaseTapered = getSlicerProfileSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5, taperCooling: true });
+assert(
+  clearPlaVaseProfile.spiral_mode === '1' &&
+  clearPlaVaseProfile.outer_wall_speed[0] === '20' &&
+  clearPlaVaseProfile.outer_wall_acceleration[0] === '1000' &&
+  clearPlaVaseProfile.default_acceleration[0] === '1000' &&
+  clearPlaVaseProfile.nozzle_temperature[0] === '225' &&
+  clearPlaVaseProfile.outer_wall_line_width === '0.60' &&
+  clearPlaVaseProfile.wall_generator === 'classic' &&
+  clearPlaVaseProfile.fan_min_speed[0] === '0' &&
+  clearPlaVaseProfile.fan_max_speed[0] === '0' &&
+  clearPlaVaseProfile.overhang_fan_speed[0] === '0' &&
+  clearPlaVaseProfile.bottom_shell_layers === '4' &&
+  clearPlaVaseProfile.different_settings_to_system[0].includes('outer_wall_speed') &&
+  clearPlaVaseOpenProfile.bottom_shell_layers === '0' &&
+  clearPlaVaseOpenProfile.bottom_shell_thickness === '0' &&
+  clearPlaVaseTapered.fan_max_speed[0] === '40' &&
+  clearPlaVaseTapered.fan_cooling_layer_time[0] === '12' &&
+  clearPlaVaseTapered.slow_down_layer_time[0] === '3' &&
+  clearPlaVaseTapered.overhang_fan_speed[0] === '35' &&
+  clearPlaVaseTapered.overhang_fan_threshold[0] === '25%' &&
+  clearPlaVaseTapered.pre_start_fan_time[0] === '0.5' &&
+  clearPlaVaseTapered.retraction_length[0] === '1.5' &&
+  clearPlaVaseTapered.retract_before_wipe[0] === '80%' &&
+  clearPlaVaseTapered.wipe_distance[0] === '1.5' &&
+  clearPlaVaseTapered.layer_change_gcode.includes('M104 S202') &&
+  clearPlaVaseTapered.layer_change_gcode.includes('layer_z <= 38') &&
+  clearPlaVaseProfile.brim_type === 'outer_only' &&
+  clearPlaVaseProfile.brim_width === '5',
+  'Clear PLA Vase preset emits 20mm/s, 0% fan baseline, v6 tapered ramp + apex wipe, different_settings_to_system & openBottom "0"'
+);
 
 const arachneOrca = getSlicerProfileSettings('basket_weave_arachne', 'orcaslicer');
 assert(
@@ -687,6 +722,25 @@ if (!chromePath) {
 
       document.getElementById('slicerProfileSelect').value = 'basket_weave_arachne';
       document.getElementById('slicerProfileSelect').dispatchEvent(new Event('change'));
+      document.getElementById('slicerProfileSelect').value = 'clear_pla_vase';
+      document.getElementById('slicerProfileSelect').dispatchEvent(new Event('change'));
+      const clearPlaSummary = document.getElementById('slicerProfileSummary').textContent;
+      const clearPlaToast = document.getElementById('toastMsg').textContent;
+      const clearPlaMat = document.getElementById('estimateOverlay').textContent;
+      document.getElementById('stageTab3').click();
+      document.getElementById('openBottomBtn').click();
+      document.getElementById('stageTab5').click();
+      const openBottomSummary = document.getElementById('slicerProfileSummary').textContent;
+      const openBottomContact = document.getElementById('bedContactWarning').textContent;
+      document.getElementById('stageTab3').click();
+      document.getElementById('openBottomBtn').click();
+      document.getElementById('stageTab5').click();
+      document.getElementById('export3mfBtn').click();
+      const clearPlaExportToast = document.getElementById('toastMsg').textContent;
+      window.sketch3d.loadPreset('tree');
+      document.getElementById('slicerProfileSelect').value = 'clear_pla_vase';
+      document.getElementById('slicerProfileSelect').dispatchEvent(new Event('change'));
+      const treeTaperWarn = document.getElementById('taperCoolingWarning').textContent;
       document.getElementById('slicerProfileSelect').value = 'clear_glass';
       document.getElementById('slicerProfileSelect').dispatchEvent(new Event('change'));
       document.getElementById('export3mfBtn').click();
@@ -695,9 +749,23 @@ if (!chromePath) {
 
       document.createElement = origA;
       URL.createObjectURL = origCreate;
-      return { stage, stlVisible, threemfVisible, miniDim, miniName, swatchDim, swatchName, fullName, fullStlSize, threemfName, threemfSize };
+      return {
+        stage, stlVisible, threemfVisible, miniDim, miniName, swatchDim, swatchName, fullName, fullStlSize,
+        threemfName, threemfSize, clearPlaSummary, openBottomSummary, openBottomContact, clearPlaToast, clearPlaMat, clearPlaExportToast, treeTaperWarn
+      };
     })()`);
     assert(stage5Test.stage === '5' && stage5Test.stlVisible && stage5Test.threemfVisible, 'Stage 5 Print panel renders exportStlBtn and export3mfBtn visibly');
+    assert(
+      stage5Test.clearPlaSummary.includes('0.60mm') && stage5Test.clearPlaSummary.includes('20mm/s') &&
+      stage5Test.clearPlaSummary.includes('fan: 0%') &&
+      stage5Test.openBottomSummary.includes('bottom_shell_layers: 0 (open bottom)') &&
+      stage5Test.openBottomContact.includes('outer brim') &&
+      stage5Test.clearPlaMat.includes('PLA') && stage5Test.clearPlaToast.includes('Clear PLA 55°C') &&
+      stage5Test.clearPlaExportToast.includes('Clear PLA 55°C') &&
+      stage5Test.treeTaperWarn.includes('Taper Ramp Active') && stage5Test.treeTaperWarn.includes('< 6s'),
+      'Stage 5 clear_pla_vase shows 0% fan, openBottom summary, outer brim advisory & Taper Ramp Active diagnostic on tree',
+      `${stage5Test.openBottomSummary} | ${stage5Test.treeTaperWarn}`
+    );
     assert(stage5Test.miniName.includes('-mini-proof.stl'), '40% Mini Proof exports with -mini-proof.stl', stage5Test.miniName);
     assert(stage5Test.swatchName.includes('-swatch.stl'), '35mm Swatch exports with -swatch.stl', stage5Test.swatchName);
     assert(stage5Test.miniDim.includes('Size:') && !stage5Test.miniDim.includes('NaN'), 'Mini Proof has valid non-NaN dimensions', stage5Test.miniDim);

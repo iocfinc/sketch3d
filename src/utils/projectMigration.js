@@ -113,6 +113,18 @@ function normalizePart(rawPart, index) {
     weaveTwistDeg: clamp(p.weaveTwistDeg, 0, 180, 0),
     wallThicknessMm: p.wallThicknessMm !== undefined && p.wallThicknessMm !== null ? clamp(p.wallThicknessMm, 0.8, 8.0, 2.0) : undefined,
     rimMarginMm: p.rimMarginMm !== undefined && p.rimMarginMm !== null ? clamp(p.rimMarginMm, 1.5, 15.0, 4.0) : undefined,
+    rimMarginBotMm: p.rimMarginBotMm > 0 ? clamp(p.rimMarginBotMm, 0.5, 25.0, 12.0) : undefined,
+    rimMarginTopMm: p.rimMarginTopMm > 0 ? clamp(p.rimMarginTopMm, 0.5, 25.0, 5.0) : undefined,
+    topTaperAttenuation: p.topTaperAttenuation !== undefined ? p.topTaperAttenuation : undefined,
+    topTaperStartZMm: p.topTaperStartZMm !== undefined ? clamp(p.topTaperStartZMm, 10, 240, 55) : undefined,
+    topTaperMinFactor: p.topTaperMinFactor !== undefined ? clamp(p.topTaperMinFactor, 0.15, 1.0, 0.28) : undefined,
+    maxSlopeAngle: p.maxSlopeAngle !== undefined ? clamp(p.maxSlopeAngle, 20, 75, 55) : undefined,
+    solidCaps: p.solidCaps !== undefined ? Boolean(p.solidCaps) : undefined,
+    radialSegments: p.radialSegments !== undefined ? Math.round(clamp(p.radialSegments, 48, 360, 288)) : undefined,
+    profileStepMm: p.profileStepMm !== undefined ? clamp(p.profileStepMm, 0.12, 2.0, 0.15) : undefined,
+    generator: typeof p.generator === 'string' && p.generator.trim() ? p.generator.trim() : undefined,
+    lampParams: p.lampParams && typeof p.lampParams === 'object' ? cloneJson(p.lampParams) : undefined,
+    bayonetCollar: p.bayonetCollar && typeof p.bayonetCollar === 'object' ? cloneJson(p.bayonetCollar) : undefined,
     color
   };
 }

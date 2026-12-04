@@ -49,7 +49,23 @@ function buildRenderScript(v2Project) {
     stageRouter?.setStage?.(2);
     rebuild3DMesh();
     viewport3D.resetView();
-    viewport3D.updateCamera();
+    let fitRadius = 260;
+    let fitTargetY = 35;
+    if (window.THREE && viewport3D.partsGroup) {
+      const box = new window.THREE.Box3();
+      viewport3D.partsGroup.children.forEach(c => {
+        if (c.isMesh && !c.userData?.isThermalGuide) box.expandByObject(c);
+      });
+      if (!box.isEmpty()) {
+        const size = new window.THREE.Vector3();
+        const center = new window.THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxDim = Math.max(size.x, size.y, size.z, 70);
+        fitRadius = Math.max(190, Math.round(maxDim * 2.05));
+        fitTargetY = +center.y.toFixed(2);
+      }
+    }
     const offCanvas = document.createElement('canvas');
     offCanvas.width = 1200;
     offCanvas.height = 800;
@@ -63,24 +79,25 @@ function buildRenderScript(v2Project) {
       { name: 'REAR / BACK (SEAM INTEGRITY)', theta: Math.PI, phi: Math.PI / 2.05, x: 600, y: 400 }
     ];
     for (const v of views) {
-      viewport3D.setCameraOrbit(v.theta, v.phi);
+      viewport3D.setCameraOrbit(v.theta, v.phi, fitRadius, fitTargetY);
       viewport3D.renderer.render(viewport3D.scene, viewport3D.camera);
       ctx.drawImage(viewport3D.renderer.domElement, v.x, v.y, 600, 400);
-      ctx.fillStyle = 'rgba(2, 2, 3, 0.78)';
-      ctx.fillRect(v.x + 12, v.y + 12, 290, 26);
+      const badgeY = v.y === 0 ? v.y + 44 : v.y + 12;
+      ctx.fillStyle = 'rgba(2, 2, 3, 0.80)';
+      ctx.fillRect(v.x + 12, badgeY, 290, 26);
       ctx.strokeStyle = '#1e1e2a';
-      ctx.strokeRect(v.x + 12, v.y + 12, 290, 26);
+      ctx.strokeRect(v.x + 12, badgeY, 290, 26);
       ctx.fillStyle = '#FEFF00';
       ctx.font = 'bold 12px monospace';
-      ctx.fillText(v.name, v.x + 20, v.y + 29);
+      ctx.fillText(v.name, v.x + 20, badgeY + 17);
       ctx.strokeStyle = '#1e1e2a';
       ctx.strokeRect(v.x, v.y, 600, 400);
     }
-    ctx.fillStyle = 'rgba(2, 2, 3, 0.90)';
-    ctx.fillRect(0, 0, 1200, 42);
+    ctx.fillStyle = 'rgba(2, 2, 3, 0.92)';
+    ctx.fillRect(0, 0, 1200, 36);
     ctx.fillStyle = '#FEFF00';
     ctx.font = 'bold 14px monospace';
-    ctx.fillText('SKETCH3D MCP 4-QUADRANT RENDER // ' + (v2.parts[0]?.name || 'MODEL').toUpperCase(), 20, 26);
+    ctx.fillText('SKETCH3D MCP 4-QUADRANT RENDER // ' + (v2.parts[0]?.name || 'MODEL').toUpperCase(), 20, 23);
     viewport3D.resetView();
     return { ok: true, dataUrl: offCanvas.toDataURL('image/png') };
   })()`;
@@ -118,7 +135,7 @@ export async function renderProjectMultiview(v2Project, outputImagePath, rootDir
   try {
     const activePortFile = path.join(tempProfile, 'DevToolsActivePort');
     let cdpPort = null;
-    for (let i = 0; i < 40 && !cdpPort; i++) {
+    for (let i = 0; i < 120 && !cdpPort; i++) {
       if (fs.existsSync(activePortFile)) cdpPort = parseInt(fs.readFileSync(activePortFile, 'utf-8').split('\n')[0], 10);
       else await new Promise(r => setTimeout(r, 100));
     }
@@ -150,6 +167,7 @@ export async function renderProjectMultiview(v2Project, outputImagePath, rootDir
       if (ready.result?.value) break;
       await new Promise(r => setTimeout(r, 100));
     }
+    await new Promise(r => setTimeout(r, 350));
     const evalRes = await cdp('Runtime.evaluate', {
       expression: buildRenderScript(v2Project),
       returnByValue: true,

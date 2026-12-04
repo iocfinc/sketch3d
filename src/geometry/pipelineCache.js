@@ -10,6 +10,7 @@ import { buildRevolveGeometry, buildExtrudeGeometry } from './meshBuilder.js';
 import { buildLoftGeometry } from './loftBuilder.js';
 import { buildOpenWeaveMesh } from './openWeaveMesh.js';
 import { applySurfaceTexture } from './textures.js';
+import { buildStralaGeneratorGeometry } from './stralaLampMount.js';
 
 function fnv1a(str) {
   let h = 0x811c9dc5;
@@ -45,6 +46,8 @@ export function computeStageHashes(part = {}) {
   const baseGeo = stableHash({
     profile,
     type: part.type || 'extrude',
+    generator: part.generator || null,
+    lampParams: part.lampParams || null,
     extrudeHeight: Number(part.extrudeHeight || 8),
     baseZ: Number(part.baseZ || 0),
     baseMountDiameterMm: Number(part.baseMountDiameterMm || 0),
@@ -52,13 +55,16 @@ export function computeStageHashes(part = {}) {
     loftTopPoints: part.loftTopPoints || null,
     loftTopShape: part.loftTopShape || 'scaled',
     loftTopScale: part.loftTopScale ?? 0.7,
-    loftTwistDeg: Number(part.loftTwistDeg ?? 0)
+    loftTwistDeg: Number(part.loftTwistDeg ?? 0),
+    radialSegments: part.radialSegments ?? null,
+    profileStepMm: part.profileStepMm ?? null
   });
 
   const solidGeo = stableHash({
     baseGeo,
     intent: part.intent || 'vessel',
     openBottom: part.openBottom ?? null,
+    solidCaps: part.solidCaps ?? null,
     shellEnabled: !!part.shellEnabled,
     shellMode: part.shellMode || 'hollow',
     shellThickness: Number(part.shellThickness ?? 1.2),
@@ -88,7 +94,14 @@ export function computeStageHashes(part = {}) {
     weavePillars: part.weavePillars ?? 16,
     weaveTwistDeg: part.weaveTwistDeg ?? 0,
     wallThicknessMm: part.wallThicknessMm ?? null,
-    rimMarginMm: part.rimMarginMm ?? null
+    rimMarginMm: part.rimMarginMm ?? null,
+    rimMarginBotMm: part.rimMarginBotMm ?? null,
+    rimMarginTopMm: part.rimMarginTopMm ?? null,
+    topTaperAttenuation: part.topTaperAttenuation ?? 'auto',
+    topTaperStartZMm: part.topTaperStartZMm ?? 55.0,
+    topTaperMinFactor: part.topTaperMinFactor ?? 0.28,
+    maxSlopeAngle: part.maxSlopeAngle ?? 55,
+    bayonetCollar: part.bayonetCollar || null
   });
 
   return { profile, baseGeo, solidGeo, texGeo };
@@ -138,6 +151,13 @@ function resolvePartWithProfile(part, profile) {
 }
 
 function defaultBuildBase(part, profile, THREE) {
+  if (part.generator === 'strala_base' || part.generator === 'strala_fit_coupon') {
+    const gen = buildStralaGeneratorGeometry(part.generator, part.lampParams || {}, THREE);
+    if (gen) {
+      if (part.baseZ > 0) gen.translate(0, part.baseZ, 0);
+      return gen;
+    }
+  }
   const clean = {
     ...resolvePartWithProfile(part, profile),
     shellEnabled: false,
@@ -156,6 +176,9 @@ function defaultBuildBase(part, profile, THREE) {
 }
 
 function defaultBuildSolid(part, baseGeo, profile, THREE) {
+  if (part.generator === 'strala_base' || part.generator === 'strala_fit_coupon') {
+    return baseGeo ? cloneGeom(baseGeo) : buildStralaGeneratorGeometry(part.generator, part.lampParams || {}, THREE);
+  }
   const hasSolidMod = Boolean(
     part.shellEnabled ||
     Number(part.bevelSize || 0) > 0 ||
@@ -184,12 +207,20 @@ function defaultApplyTexture(part, solidGeo, THREE) {
     return buildOpenWeaveMesh(part, THREE);
   }
   const cloned = cloneGeom(solidGeo);
-  const hasTex = (part.texturePattern && part.texturePattern !== 'none') || !!part.bandEnabled;
+  const hasTex = (part.texturePattern && part.texturePattern !== 'none') || !!part.bandEnabled || !!part.bayonetCollar?.enabled;
   if (!hasTex || !cloned) return cloned;
   return applySurfaceTexture(cloned, {
     pattern: part.texturePattern || 'none',
     depth: part.textureDepth ?? 0.8,
     freq: part.textureFreq ?? 24,
+    rimMargin: part.rimMarginMm ?? 4.0,
+    rimMarginBot: part.rimMarginBotMm ?? null,
+    rimMarginTop: part.rimMarginTopMm ?? null,
+    maxSlopeAngle: part.maxSlopeAngle ?? 55,
+    topTaperAttenuation: part.topTaperAttenuation ?? 'auto',
+    topTaperStartZMm: part.topTaperStartZMm ?? 55.0,
+    topTaperMinFactor: part.topTaperMinFactor ?? 0.28,
+    bayonetCollar: part.bayonetCollar || null,
     bandEnabled: !!part.bandEnabled,
     bandCount: part.bandCount ?? 8,
     bandMode: part.bandMode || 'weave',

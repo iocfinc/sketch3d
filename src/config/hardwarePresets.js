@@ -94,6 +94,27 @@ export const LIGHTING_PRESETS = {
   }
 };
 
+export const STRALA_E14_LAMP_SPEC = Object.freeze({
+  id: 'IKEA_STRALA_E14_V7',
+  threadNominalMm: 28.0,
+  e14BoreMm: 28.5,
+  collarNutOdMm: 44.0,
+  socketLowerOdMm: 35.0,
+  socketBodyHeightMm: 56.0,
+  bulbOdMm: 45.0,
+  bulbHeightMm: 75.0,
+  minAirGapMm: 8.0,
+  cordChannelWidthMm: 6.8,
+  cordChannelHeightMm: 6.8,
+  bayonetSeatDiaMm: 88.0,
+  bayonetRadialClearanceMm: 0.45,
+  bayonetAxialClearanceMm: 0.30,
+  maxOverhangDeg: 42.0,
+  shadeBaseSeatZMm: 58.0,
+  clampShelfTopZMm: 50.0,
+  clampShelfThicknessMm: 6.0
+});
+
 /**
  * Generates a circular 2D polygon loop centered at (cx, cy) with specified diameter.
  * @param {number} cx

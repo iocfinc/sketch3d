@@ -42,6 +42,7 @@ RELEASE_MARKETING_KIT.md
 !mcp/README.md
 !docs/VASE_MODE_AND_SLICER_GUIDE.md
 !docs/WORKFLOWS.md
+!docs/PHASE_D_NON_PLANAR_LAB_BACKLOG.md
 !.agent/workflows/*.md
 
 # Eval Run Artifacts

@@ -90,6 +90,10 @@ export async function buildAssemblyMeshes(state, caches, scaleOverride = null) {
     if (!part.points || part.points.length < 2) continue;
     const evalPart = (scaleMode === 'mini' || scaleMode === 'half') ? createScaledProofPart(part, scaleMode) : part;
     const buildEval = async (targetPart) => {
+      if (targetPart.generator) {
+        await initCsg().catch(() => null);
+        return buildPartGeometry(targetPart, null);
+      }
       const hasCsgFeatures = targetPart.type === 'extrude' && targetPart.isClosed && !targetPart.shellEnabled &&
         ((targetPart.holes?.length || 0) + (targetPart.cutouts?.length || 0) + (targetPart.standoffs?.length || 0) > 0) &&
         (!targetPart.texturePattern || targetPart.texturePattern === 'none') && !(targetPart.twistDeg > 0);
@@ -153,6 +157,7 @@ export function getActiveMaterial(state) {
     return active.polymer;
   }
   if (state.slicerProfile === 'clear_glass') return 'PETG';
+  if (state.slicerProfile === 'clear_pla_vase') return 'PLA';
   if (active?.polymer === 'PETG' || active?.polymer === 'ABS') return active.polymer;
   return 'PLA';
 }

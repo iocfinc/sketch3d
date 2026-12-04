@@ -3,9 +3,10 @@
  * =========================================================================
  * Client-side uncompressed ZIP writer with embedded Bambu Studio / OrcaSlicer print profiles:
  * 1. Vase Mode (PLA): 0.65mm outer wall, 0.20mm layer, spiral vase, 100% fan, 60mm/s
- * 2. Basket-Weave Arachne (Open-Aperture): Arachne wall generator, 2 loops, 0.42mm width, overhang speed control
- * 3. Clear Glass Look (Translucent PETG / PLA): 0% fan, 25mm/s speed, 1.05 flow, 100% aligned rectilinear
- * 4. LFAM Wide-Bead (0.8mm Nozzle): 1.20mm outer wall, 0.40mm layer, 35mm/s speed
+ * 2. Clear Glass Vase (Translucent PLA): 0.60mm classic wall, 0.20mm layer, spiral vase, 20mm/s, 1000mm/s² accel, 225°C, 0% fan
+ * 3. Basket-Weave Arachne (Open-Aperture): Arachne wall generator, 2 loops, 0.42mm width, overhang speed control
+ * 4. Clear Glass Look (Translucent PETG / PLA): 0% fan, 25mm/s speed, 1.05 flow, 100% aligned rectilinear
+ * 5. LFAM Wide-Bead (0.8mm Nozzle): 1.20mm outer wall, 0.40mm layer, 35mm/s speed
  *
  * Centers all meshes at Bambu Lab A1 build plate center (X=128, Y=128, Z=0).
  */
@@ -18,7 +19,14 @@ import {
   getSlicerTargetInfo,
   buildSlicerProjectSettings
 } from './printerProfile.js';
-import { computeThreeMFItemPlacements, buildAmsFilamentTypes } from './threemfLayout.js';
+import {
+  computeThreeMFItemPlacements,
+  buildAmsSlotMetadata,
+  buildModelSettingsXml,
+  buildLayerConfigRangesXml,
+  isPartOpenBottom
+} from './threemfLayout.js';
+import { auditTaperCooling } from './taperCoolingAudit.js';
 
 export const DRYING_NOTIFICATION =
   'Dry Translucent PETG 65°C / 6–8h or Clear PLA 55°C / 4–6h before printing to prevent moisture frosting';
@@ -338,7 +346,7 @@ export function build3DModelXml(parts, meshes, slicerTarget = 'bambu_studio', pr
  * Generates binary .3mf archive buffer.
  * @param {Array<Object>} parts
  * @param {Array<THREE.Mesh>} meshes
- * @param {string} [slicerProfile='vase'] 'vase' | 'basket_weave_arachne' | 'clear_glass' | 'lfam'
+ * @param {string} [slicerProfile='vase'] 'vase' | 'clear_pla_vase' | 'basket_weave_arachne' | 'clear_glass' | 'lfam'
  * @param {string} [slicerTarget='bambu_studio'] 'bambu_studio' | 'orcaslicer'
  * @param {string} [printerId='bambu_a1']
  * @param {Object} [options={}]
@@ -363,24 +371,49 @@ export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicer
 
   const effectiveProfile = resolveAutoSlicerProfile(parts, slicerProfile);
   const modelXml = build3DModelXml(parts, meshes, target, printer.id, options);
-  const filamentTypes = buildAmsFilamentTypes(parts);
+  const partList = Array.isArray(parts) ? parts : [];
+  const allOpenBottom = partList.length > 0 && partList.every(isPartOpenBottom);
+  const globalOpenBottom = options?.openBottom ?? allOpenBottom;
+  const { filamentTypes, filamentMaterialTags } = buildAmsSlotMetadata(partList, resolveMaterialTag);
+  const taperAudit = options?.taperCooling === false
+    ? null
+    : auditTaperCooling(partList, meshes, { slicerProfile: effectiveProfile });
+  const effectiveTaperCooling = options?.taperCooling !== undefined
+    ? options.taperCooling
+    : (effectiveProfile === 'clear_pla_vase' && taperAudit?.needsTaperedCooling ? taperAudit.recommendedConfig : false);
   const projectSettings = getSlicerProfileSettings(effectiveProfile, target, printer.id, {
     brimEnabled: options?.brimEnabled,
     brimWidthMm: options?.brimWidthMm,
-    filamentTypes
+    lineWidthMm: options?.lineWidthMm,
+    wallGenerator: options?.wallGenerator, wallLoops: options?.wallLoops,
+    sparseInfillDensity: options?.sparseInfillDensity, sparseInfillPattern: options?.sparseInfillPattern,
+    openBottom: globalOpenBottom,
+    taperCooling: effectiveTaperCooling,
+    filamentTypes,
+    filamentMaterialTags,
+    filamentSettingsIds: options?.filamentSettingsIds
   });
-  const modelSettings = {
-    version: '1.0.0',
-    slicerTarget: target,
-    slicerApplication,
-    printerProfile: printer.id,
-    printerModel: printer.name,
-    unnestShells: Boolean(options?.unnestShells),
-    objects: (parts || []).map((p, i) => ({
-      id: i + 1,
-      name: p?.name || `Part ${i + 1}`,
-      materialTag: resolveMaterialTag(p),
+  const modelSettingsXml = buildModelSettingsXml(partList, { openBottom: options?.openBottom });
+  const defaultRanges = (effectiveProfile === 'clear_pla_vase' && effectiveTaperCooling && taperAudit?.heightMm >= 60 && options?.fineUpperLayers !== false)
+    ? [{ objectId: 1, minZ: taperAudit.recommendedConfig?.fineLayerStartZMm ?? Math.round(taperAudit.heightMm * 0.64), maxZ: Math.ceil(taperAudit.heightMm), layerHeight: 0.12 }]
+    : [];
+  const layerRangesXml = buildLayerConfigRangesXml(options?.layerConfigRanges ?? defaultRanges);
+  const modelSummary = {
+    version: '1.0.0', slicerTarget: target, slicerApplication,
+    printerProfile: printer.id, printerModel: printer.name,
+    unnestShells: Boolean(options?.unnestShells), openBottomGlobal: Boolean(globalOpenBottom),
+    taperCoolingAudit: taperAudit ? {
+      needsTaperedCooling: taperAudit.needsTaperedCooling,
+      autoApplied: Boolean(effectiveTaperCooling),
+      minLayerTimeSec: taperAudit.minLayerTimeSec,
+      minLayerTimeZMm: taperAudit.minLayerTimeZMm,
+      firstBelowThresholdZMm: taperAudit.firstBelowThresholdZMm,
+      summary: taperAudit.summary
+    } : null,
+    objects: partList.map((p, i) => ({
+      id: i + 1, name: p?.name || `Part ${i + 1}`, materialTag: resolveMaterialTag(p),
       polymer: String(p?.polymer || 'PLA').toUpperCase(),
+      openBottom: options?.openBottom ?? isPartOpenBottom(p),
       extruder: Math.max(1, Math.min(4, Math.round(Number(p?.amsSlot ?? (i + 1)))))
     }))
   };
@@ -390,8 +423,10 @@ export function buildThreeMFBuffer(parts, meshes, slicerProfile = 'vase', slicer
     { name: '_rels/.rels', data: relsXml },
     { name: '3D/3dmodel.model', data: modelXml },
     { name: 'Metadata/project_settings.config', data: JSON.stringify(projectSettings, null, 2) },
-    { name: 'Metadata/model_settings.config', data: JSON.stringify(modelSettings, null, 2) }
+    { name: 'Metadata/model_settings.config', data: modelSettingsXml },
+    { name: 'Metadata/sketch3d_model.config', data: JSON.stringify(modelSummary, null, 2) }
   ];
+  if (layerRangesXml) files.push({ name: 'Metadata/layer_config_ranges.xml', data: layerRangesXml });
 
   return buildZipBuffer(files);
 }
@@ -452,7 +487,7 @@ export function exportThreeMFFile(
 
   downloadThreeMF(buffer, filename);
 
-  if (effectiveProfile === 'clear_glass') {
+  if (effectiveProfile === 'clear_glass' || effectiveProfile === 'clear_pla_vase') {
     showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel})! ${DRYING_NOTIFICATION}`);
   } else {
     showToast(`Exported ${filename} (${targetLabel} · ${printer.shortLabel}): ${meshes.length} object${meshes.length > 1 ? 's' : ''} (${effectiveProfile.toUpperCase()})`);

@@ -92,12 +92,20 @@ To achieve glass-like optical clarity with translucent PETG or PLA, use SKETCH3D
 > - **Translucent PETG**: 65°C for 6–8 hours in a dedicated filament dryer.
 > - **Clear PLA**: 55°C for 4–6 hours.
 
-### Embedded .3MF Slicer Overrides
-The `.3mf` file embeds the following Bambu Studio overrides automatically:
+### Embedded .3MF Slicer Overrides (`clear_glass` — Solid Translucent PETG/PLA)
+The `clear_glass` `.3mf` preset embeds the following Bambu Studio overrides automatically:
 - **0% Part Cooling Fan** (`fan_min_speed: ["0"]`, `fan_max_speed: ["0"]`): Zero forced airflow allows molten filament layers to fuse into a monolithic, bubble-free optical mass.
 - **Slow 25 mm/s Extrusion Speed** (`outer_wall_speed: "25"`, `inner_wall_speed: "25"`): Prevents shear-induced micro-voids.
 - **105% Flow Ratio** (`filament_flow_ratio: ["1.05"]`): Slight over-extrusion completely fills inter-track gaps.
 - **100% Aligned Rectilinear Infill** (`sparse_infill_pattern: "alignedrectilinear"`, `sparse_infill_density: "100%"`): Aligns all internal lines along a single optical axis to maximize light transmission.
+
+### Validated Translucent PLA Spiral Vase Overrides (`clear_pla_vase` — 20 mm/s)
+For single-wall optical clarity on Translucent PLA spiral vessels on the Bambu Lab A1, select **Clear Glass Vase (Translucent PLA · 20mm/s)**:
+- **Uniform 20 mm/s Speed (`15 mm/s` First Layer & Small Tip Perimeters):** Maximizes nozzle dwell time for void-free inter-layer fusion without post-processing (`overhang_1_4..3_4_speed: ["20"]`, `bridge_speed: ["20"]`, `gap_infill_speed: ["20"]`).
+- **500–1,000 mm/s² Bed-Slinger Accelerations:** Eliminates Y-bed ringing on intricate textures (`outer_wall_acceleration: ["1000"]`, `inner_wall_acceleration: ["1000"]`, `default_acceleration: ["1000"]`, `initial_layer_acceleration: ["500"]`).
+- **225 °C Nozzle / 1.02 Flow / 0.60 mm Classic Wall / 0.20→0.12 mm Layer Height:** Uses `wall_generator: "classic"` (eliminating Arachne gloss banding) and `0.60 mm` single-wall width for cleaner tight-pleat tracking on a `0.4 mm` nozzle (`4` bottom layers default; `0` bottom layers + `bottom_shell_thickness: "0"` automatically when `openBottom` is active for slip-over dual shells, `0` top layers, `0%` infill).
+- **0% Zero Fan Baseline & Taper-Aware Cooling + 0.12 mm Upper Layers (v6 Calibrated):** Wide lower layers (`>= 12 s` layer time) run at `0%` fan for glass clarity while `slow_down_min_speed: ["12"]` protects narrow apexes. When SKETCH3D's Pre-Slice Taper Diagnostic (`src/export/taperCoolingAudit.js`) detects upper-Z layer times `< 6.0 s`, `.3MF` exports automatically enable an earlier smooth piecewise `225 °C (Z <= 38 mm) → 214 °C (Z = 55 mm) → 202 °C (Z >= 95 mm)` `layer_change_gcode` nozzle taper, progressive `0%` (`>= 12 s`) → `40%` (`<= 3 s`) fan ramp (preventing the A1 `0–15%` blower stall dead-zone across `Z = 50–65 mm`), `35%` overhang fan (`25%` Bambu enum, `0.5 s` pre-start), `Metadata/layer_config_ranges.xml` stepping down to `0.12 mm` above the Tier 2 outward flare (`Z = 64–100 mm`) so `0.20 mm` layers keep Tier 2 overhang detection active, and crisp `1.5 mm` retraction + `80%` `retract_before_wipe` + `1.5 mm` fast wipe (`0.8 mm` Z-hop) to eliminate apex tails.
+- **Open-Bottom Slip-Over Shells in Bambu Studio UI:** To remove the bottom pad manually on an outer sleeve or open shade, go to `Strength > Top/bottom shells` and set **`Bottom shell layers = 0`** and **`Bottom shell thickness = 0`** (enable `Outer Brim >= 5 mm` for bed adhesion, and check `Process: Objects` so per-object overrides do not keep `Bottom shell layers = 4`).
 
 ---
 
@@ -107,4 +115,14 @@ For sculptural, heavy-gauge architectural fluting, select **LFAM Wide-Bead (0.8m
 - **1.20 mm Outer Wall Width**: Simulates industrial architectural bead deposition.
 - **0.40 mm Layer Height**: Highlights bold, tactile layer relief.
 - **35 mm/s Print Speed**: Balances high volumetric flow with crisp bead definition.
+
+---
+
+## 9. OrcaSlicer-First Headless CLI Verification (`scripts/verify_slicer.py`)
+
+For automated CLI pre-print verification on macOS, always run **OrcaSlicer CLI** (`--slicer orca`, default) instead of invoking desktop Bambu Studio directly:
+- **Install OrcaSlicer (if missing):** `brew install --cask orcaslicer`
+- **Verify a `.3mf` export:** `python3 scripts/verify_slicer.py --threemf model.3mf --outputdir out/orca_check`
+- Runs pre-slice manifoldness and outward-normal validation before invoking OrcaSlicer in an isolated temporary `--datadir`, then verifies `M104`, `M106`, `M204`, zero body `T*` swaps, print time, and filament grams directly from `plate_1.gcode` and `plate_1.statistics.json`.
+- Reserve Bambu Studio (`--slicer bambu`) strictly for final user handoff `.3MF`s cloned from verified Bambu Studio templates (with stale `savedState` cleanup, `-ApplePersistenceIgnoreState YES`, isolated `--datadir`, single-instance lockfile, and `filament_colour` / `flush_volumes_matrix` parity validation).
 

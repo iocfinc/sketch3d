@@ -18,7 +18,7 @@ import { initToolpathControls } from './view/toolpathControls.js';
 import { initStage1CoordControls } from './view/stage1CoordControls.js';
 import { initStage345Controls } from './view/stage345Controls.js';
 import { initStageRouter } from './ui/stageRouter.js';
-import { PROFILE_SUMMARIES, getActiveFilamentMaterial, getPartEffectiveHeightMm, syncPitchReadout, syncBedContactStatus, syncOverhangStatus, syncAutoSlicerProfile, syncPrinterFitBadge, syncProofScaleButtons } from './ui/stageTelemetry.js';
+import { syncSlicerProfileSummary, getActiveFilamentMaterial, getPartEffectiveHeightMm, syncPitchReadout, syncBedContactStatus, syncOverhangStatus, syncTaperCoolingStatus, syncAutoSlicerProfile, syncPrinterFitBadge, syncProofScaleButtons } from './ui/stageTelemetry.js';
 import { migrateProjectV1ToV2, serializeProjectV2 } from './utils/projectMigration.js';
 
 const MAX_HEIGHT_MM = 256;
@@ -44,6 +44,7 @@ let snapIdx = 0, stageRouter = null, stage1Coords = null, stage345 = null;
 
 function createPart(o = {}) {
   return {
+    ...o,
     id: o.id || 'p_' + Math.random().toString(36).slice(2, 7),
     name: o.name || 'Part 1', type: o.type || 'extrude', intent: o.intent || 'vessel',
     materialTag: o.materialTag || (o.shellMode === 'vase_proxy' ? 'clear' : 'opaque'),
@@ -146,14 +147,14 @@ function rebuild3DMesh() {
     dimOverlay.textContent = 'Size: -- × -- × -- mm';
     estimateOverlay.textContent = `~-- g ${matLabel}`;
     syncPrinterFitBadge(fitBadge, null, state.printerProfile);
-    syncPitchReadout(state, activePart()); syncBedContactStatus([], state); syncOverhangStatus([]); viewport3D.renderNow?.();
+    syncPitchReadout(state, activePart()); syncBedContactStatus([], state); syncOverhangStatus([]); syncTaperCoolingStatus([], state); viewport3D.renderNow?.();
     return;
   }
   const w = (fullBox.max.x - fullBox.min.x).toFixed(1), d = (fullBox.max.z - fullBox.min.z).toFixed(1), h = (fullBox.max.y - fullBox.min.y).toFixed(1);
   dimOverlay.textContent = `Size: ${w} × ${d} × ${h} mm`;
   estimateOverlay.textContent = `~${estimateFilamentMass(state.parts, meshes, { material: matLabel }).toFixed(1)} g ${matLabel}`;
   syncPrinterFitBadge(fitBadge, { w, d, h }, state.printerProfile);
-  syncPitchReadout(state, activePart()); syncBedContactStatus(meshes, state); syncOverhangStatus(meshes); viewport3D.renderNow?.();
+  syncPitchReadout(state, activePart()); syncBedContactStatus(meshes, state); syncOverhangStatus(meshes); syncTaperCoolingStatus(meshes, state); viewport3D.renderNow?.();
 }
 
 const updateCameraTarget = () => viewport3D.updateCamera(Math.min((activePart().baseZ || 0) + getPartEffectiveHeightMm(activePart()) * 0.45, 115));
@@ -243,6 +244,7 @@ function syncControlsFromActivePart() {
   stage345?.syncStage345UI?.();
   stageRouter?.syncModifierCards(p);
   stageRouter?.syncRevolveGuide(p);
+  syncSlicerProfileSummary(state);
 }
 
 function renderPartsMenu() {
@@ -284,7 +286,7 @@ function applyMigratedProject(v2, isPreset = false) {
   stageRouter?.syncPrintTargets?.(state);
   syncProofScaleButtons(state.scaleMode);
   $('slicerProfileSelect').value = state.slicerProfile;
-  $('slicerProfileSummary').textContent = PROFILE_SUMMARIES[state.slicerProfile] || '';
+  syncSlicerProfileSummary(state);
   setMode('edit'); syncControlsFromActivePart(); sketch2D.draw(); rebuild3DMesh(); updateCameraTarget();
 }
 
@@ -463,8 +465,8 @@ $('printerProfileSelect').addEventListener('change', (e) => {
 });
 $('slicerProfileSelect').addEventListener('change', (e) => {
   state.slicerProfile = e.target.value; state.slicerProfileManual = true;
-  $('slicerProfileSummary').textContent = PROFILE_SUMMARIES[state.slicerProfile] || '';
-  rebuild3DMesh(); if (state.slicerProfile === 'clear_glass') showToast(DRYING_NOTIFICATION);
+  syncSlicerProfileSummary(state);
+  rebuild3DMesh(); if (state.slicerProfile === 'clear_glass' || state.slicerProfile === 'clear_pla_vase') showToast(DRYING_NOTIFICATION);
 });
 [['scaleFullBtn', 'full'], ['scaleMiniBtn', 'mini'], ['scaleHalfBtn', 'half'], ['scaleSwatchBtn', 'swatch']].forEach(([id, m]) => $(id).addEventListener('click', () => setProofScaleMode(m)));
 $('proofScaleSelect').addEventListener('change', (e) => setProofScaleMode(e.target.value));

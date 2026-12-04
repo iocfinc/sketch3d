@@ -8,7 +8,7 @@
  * 3. Per-Band Twist & Fluted Waves
  */
 
-import { evaluateDisplacement, computeRimMask } from './textures.js';
+import { evaluateDisplacement, computeRimMask, computeTopTaperAttenuation } from './textures.js';
 
 /**
  * Computes band index and local normalized height u in [0, 1] for a given Y.
@@ -102,6 +102,11 @@ export function evaluateComposableTexture({ theta, y, r, minY, maxY, options = {
     depth = 0.8,
     freq = 24,
     rimMargin = 4.0,
+    rimMarginBot = null,
+    rimMarginTop = null,
+    topTaperAttenuation = false,
+    topTaperStartZMm = 55.0,
+    topTaperMinFactor = 0.28,
     bandEnabled = false,
     bandCount = 8,
     bandMode = 'weave',
@@ -114,17 +119,22 @@ export function evaluateComposableTexture({ theta, y, r, minY, maxY, options = {
   } = options;
 
   const height = maxY - minY;
-  const effRimMargin = Math.min(rimMargin, height * 0.18);
-  const mask = computeRimMask(y, minY, maxY, effRimMargin);
+  const effRimBot = Math.min(rimMarginBot ?? rimMargin, height * 0.22);
+  const effRimTop = Math.min(rimMarginTop ?? rimMargin, height * 0.22);
+  const mask = computeRimMask(y, minY, maxY, effRimBot, effRimTop);
   if (mask <= 0.0001) return 0;
+
+  const taper = topTaperAttenuation === true
+    ? computeTopTaperAttenuation(y, minY, maxY, { topTaperStartZMm, topTaperMinFactor, rimMarginTop: effRimTop })
+    : 1.0;
 
   let disp = 0;
   if (pattern && pattern !== 'none' && depth > 0) {
-    disp += evaluateDisplacement(pattern, depth, freq, theta, y, r);
+    disp += evaluateDisplacement(pattern, depth, freq, theta, y, r) * taper;
   }
 
   if (bandEnabled) {
-    const bandInfo = getBandCoordinates(y, minY, maxY, effRimMargin, bandCount);
+    const bandInfo = getBandCoordinates(y, minY, maxY, Math.max(effRimBot, effRimTop), bandCount);
     disp += evaluateBandOperator(bandInfo, theta, r, {
       bandMode,
       bandFreq,
@@ -133,7 +143,7 @@ export function evaluateComposableTexture({ theta, y, r, minY, maxY, options = {
       bandFlareDeg,
       bandPivot,
       bandAltFlare
-    });
+    }) * taper;
   }
 
   return disp * mask;

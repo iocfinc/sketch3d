@@ -145,6 +145,8 @@
             <option value="bauble">Christmas Bauble</option>
             <option value="tree">Christmas Tree</option>
             <option value="cube">Precision Cube</option>
+            <option value="tree_v7_strala">v7 Clear Tree (STRÅLA E14)</option>
+            <option value="strala_e14_base">v7 STRÅLA Base + Legs</option>
           </select>
         </div>
       </div>
@@ -655,16 +657,18 @@
             <option value="standard">Standard / Solid (PLA)</option>
             <option value="multi_perimeter">Multi-Perimeter (Hollow)</option>
             <option value="vase">Vase Mode (PLA)</option>
+            <option value="clear_pla_vase">Clear Glass Vase (Translucent PLA · 20mm/s)</option>
             <option value="basket_weave_arachne">Basket-Weave Arachne (No Support)</option>
             <option value="clear_glass">Clear Glass Look (PETG)</option>
             <option value="lfam">LFAM Wide-Bead (0.8mm)</option>
           </select>
-          <div id="slicerProfileSummary" class="text-[10px] font-mono text-zinc-400">spiral_mode: 0 · wall_loops: 3 · layer: 0.20mm</div>
+          <div id="slicerProfileSummary" class="text-[10px] font-mono text-zinc-400">spiral_mode: 0 · wall_loops: 3 · infill: 20% · layer: 0.20mm</div>
         </div>
 
         <div id="printReadinessChecks" class="space-y-1.5">
           <div id="bedContactWarning" data-tool="print-bed-contact" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]">Z=0 Bed Contact: --</div>
           <div id="overhangWarning" data-tool="print-overhang-check" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#00E56D]/40 bg-[#00E56D]/10 text-[#00E56D]">Overhang (&le;45°): --</div>
+          <div id="taperCoolingWarning" data-tool="print-taper-cooling" class="text-[10px] font-mono px-2.5 py-1.5 rounded-lg border border-[#1e1e2a] bg-[#07070b] text-zinc-400">Taper Layer-Time Check: --</div>
         </div>
 
         <div class="bg-[#07070b] border border-[#1e1e2a] rounded-xl p-2.5 space-y-2">

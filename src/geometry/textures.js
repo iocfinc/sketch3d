@@ -19,6 +19,7 @@
 
 import { evaluateLatticeDisplacement } from './lattices.js';
 import { evaluateComposableTexture } from './bandEngine.js';
+import { computeBayonetCollarDisplacement } from './stralaLampMount.js';
 
 /**
  * Evaluates radial displacement Delta_r at cylindrical coordinates (theta, y, r).
@@ -118,21 +119,45 @@ export function evaluateDisplacement(pattern, amplitude, freq, theta, y, r = 30)
  * @param {number} rimMargin Margin in mm (default 4.0 mm)
  * @returns {number} Factor in [0.0, 1.0]
  */
-export function computeRimMask(y, minY, maxY, rimMargin = 4.0) {
+export function computeRimMask(y, minY, maxY, rimMargin = 4.0, rimMarginTop = null) {
   const distBottom = y - minY;
   const distTop = maxY - y;
-  const margin = Math.max(0.5, rimMargin);
+  const marginBot = Math.max(0.5, rimMargin);
+  const marginTop = Math.max(0.5, rimMarginTop ?? rimMargin);
 
   let factor = 1.0;
-  if (distBottom < margin) {
-    const t = Math.max(0, distBottom / margin);
+  if (distBottom < marginBot) {
+    const t = Math.max(0, distBottom / marginBot);
     factor = Math.min(factor, t * t * (3 - 2 * t)); // Smoothstep
   }
-  if (distTop < margin) {
-    const t = Math.max(0, distTop / margin);
+  if (distTop < marginTop) {
+    const t = Math.max(0, distTop / marginTop);
     factor = Math.min(factor, t * t * (3 - 2 * t)); // Smoothstep
   }
   return factor;
+}
+
+/**
+ * Smoothly attenuates flute/coral relief above Z = 55 mm down to ~25-35% near the apex
+ * so local flute overhangs stay <= 45° on narrow tapered crowns.
+ * @param {number} y
+ * @param {number} minY
+ * @param {number} maxY
+ * @param {Object} [options]
+ * @returns {number} Factor in [minFactor, 1.0]
+ */
+export function computeTopTaperAttenuation(y, minY, maxY, options = {}) {
+  const height = maxY - minY;
+  const startZ = Number(options.topTaperStartZMm ?? 55.0);
+  const minFactor = Math.max(0.15, Math.min(1.0, Number(options.topTaperMinFactor ?? 0.28)));
+  const topMargin = Number(options.rimMarginTop ?? options.rimMargin ?? 5.0);
+  const endZ = Number(options.topTaperEndZMm ?? Math.max(startZ + 8.0, height - topMargin));
+  const zRel = y - minY;
+  if (zRel <= startZ) return 1.0;
+  if (zRel >= endZ) return minFactor;
+  const t = (zRel - startZ) / Math.max(1e-4, endZ - startZ);
+  const smooth = t * t * (3 - 2 * t);
+  return 1.0 - (1.0 - minFactor) * smooth;
 }
 
 /**
@@ -155,6 +180,24 @@ export function clampOverhang(deltaR, prevDeltaR, deltaY, maxSlopeAngleDeg = 55)
   return deltaR;
 }
 
+function detectNarrowCrownTaper(pos, maskAttr, centerX, centerZ, minY, maxY) {
+  const height = maxY - minY;
+  if (height <= 60.0) return false;
+  let sumR = 0;
+  let cnt = 0;
+  const topBandMin = maxY - Math.min(12.0, height * 0.15);
+  const topBandMax = maxY - 1.0;
+  for (let i = 0; i < pos.count; i++) {
+    const outerMask = maskAttr ? maskAttr.getX(i) : 1.0;
+    if (outerMask <= 0.001) continue;
+    const y = pos.getY(i);
+    if (y < topBandMin || y > topBandMax) continue;
+    const r = Math.hypot(pos.getX(i) - centerX, pos.getZ(i) - centerZ);
+    if (r >= 0.2) { sumR += r; cnt++; }
+  }
+  return cnt > 0 && (sumR / cnt) <= 16.0;
+}
+
 /**
  * Applies procedural surface displacement to a THREE.BufferGeometry.
  * Modifies position attribute in-place along radial normals and recomputes vertex normals.
@@ -173,11 +216,18 @@ export function applySurfaceTexture(geometry, options = {}) {
     depth = 0.8,
     freq = 24,
     rimMargin = 4.0,
+    rimMarginBot = null,
+    rimMarginTop = null,
     maxSlopeAngle = 55,
-    bandEnabled = false
+    bandEnabled = false,
+    topTaperAttenuation = 'auto',
+    topTaperStartZMm = 55.0,
+    topTaperMinFactor = 0.28,
+    topTaperMaxSlopeDeg = 44.5,
+    bayonetCollar = null
   } = options;
 
-  if (((pattern === 'none' || depth <= 0) && !bandEnabled) || !geometry) return geometry;
+  if (((pattern === 'none' || depth <= 0) && !bandEnabled && !bayonetCollar?.enabled) || !geometry) return geometry;
 
   geometry.computeBoundingBox();
   const bbox = geometry.boundingBox;
@@ -186,69 +236,88 @@ export function applySurfaceTexture(geometry, options = {}) {
   const height = maxY - minY;
   if (height < 1.0) return geometry;
 
-  const effRimMargin = Math.min(rimMargin, height * 0.18);
+  const effRimBot = Math.min(rimMarginBot ?? rimMargin, height * 0.22);
+  const effRimTop = Math.min(rimMarginTop ?? rimMargin, height * 0.22);
   const centerX = (bbox.min.x + bbox.max.x) * 0.5;
   const centerZ = (bbox.min.z + bbox.max.z) * 0.5;
 
   const pos = geometry.attributes.position;
   const normAttr = geometry.attributes.normal;
   const maskAttr = geometry.attributes.aOuterWallMask;
-  const count = pos.count;
+  const useTopTaper = topTaperAttenuation === true ||
+    (topTaperAttenuation !== false && pattern === 'coral' && detectNarrowCrownTaper(pos, maskAttr, centerX, centerZ, minY, maxY));
 
-  // Track vertical layer displacement for overhang clamping per angular column
-  const layerDisplacements = new Map();
-
-  for (let i = 0; i < count; i++) {
-    // If geometry has an outer wall mask, only displace outer side walls
+  const strips = new Map();
+  for (let i = 0; i < pos.count; i++) {
     const outerMask = maskAttr ? maskAttr.getX(i) : 1.0;
     if (outerMask <= 0.001) continue;
-
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-
-    // Compute cylindrical coordinates relative to center axis
-    const dx = x - centerX;
-    const dz = z - centerZ;
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const dx = x - centerX, dz = z - centerZ;
     const r = Math.hypot(dx, dz);
-    if (r < 0.2) continue; // Skip core axis vertices
+    if (r < 0.2) continue;
 
     const theta = Math.atan2(dz, dx);
     let disp;
     if (bandEnabled) {
-      disp = evaluateComposableTexture({ theta, y, r, minY, maxY, options }) * outerMask;
+      disp = evaluateComposableTexture({
+        theta, y, r, minY, maxY,
+        options: { ...options, rimMarginBot: effRimBot, rimMarginTop: effRimTop, topTaperAttenuation: useTopTaper, topTaperStartZMm, topTaperMinFactor }
+      }) * outerMask;
     } else {
+      const zRel = y - minY;
+      const collarCutoff = bayonetCollar?.enabled ? Number(bayonetCollar.zTopMm ?? 9.4) + 1.0 : 0;
+      const collarMask = bayonetCollar?.enabled
+        ? (zRel <= collarCutoff ? 0 : Math.min(1, Math.max(0, (zRel - collarCutoff) / Math.max(1.0, effRimBot - collarCutoff))))
+        : computeRimMask(y, minY, maxY, effRimBot, effRimTop);
+      const topMask = computeRimMask(y, minY, maxY, 0.5, effRimTop);
       const rawDisp = evaluateDisplacement(pattern, depth, freq, theta, y, r);
-      const mask = computeRimMask(y, minY, maxY, effRimMargin);
-      disp = rawDisp * mask * outerMask;
+      const taper = useTopTaper ? computeTopTaperAttenuation(y, minY, maxY, { topTaperStartZMm, topTaperMinFactor, rimMarginTop: effRimTop }) : 1.0;
+      disp = rawDisp * collarMask * topMask * taper * outerMask;
+    }
+    if (bayonetCollar?.enabled) {
+      disp += computeBayonetCollarDisplacement(theta, y - minY, bayonetCollar) * outerMask;
     }
 
-    // Apply Overhang Protection
-    const angleBin = Math.round(theta * 12);
-    const yStep = Math.round(y * 2) * 0.5;
-    const layerKey = `${angleBin}_${yStep}`;
-    const prevKey = `${angleBin}_${yStep - 0.5}`;
-    if (layerDisplacements.has(prevKey)) {
-      const prevDisp = layerDisplacements.get(prevKey);
-      disp = clampOverhang(disp, prevDisp, 0.5, maxSlopeAngle);
-    }
-    layerDisplacements.set(layerKey, disp);
+    const angleKey = Math.round(((theta + Math.PI) / (2 * Math.PI)) * 1024) % 1024;
+    if (!strips.has(angleKey)) strips.set(angleKey, []);
+    strips.get(angleKey).push({ i, x, y, z, dx, dz, r, disp });
+  }
 
-    // Displace outward along surface normal if horizontal component is significant
-    let nx = dx / r;
-    let nz = dz / r;
-    if (normAttr) {
-      const fnx = normAttr.getX(i);
-      const fnz = normAttr.getZ(i);
-      const fnLen = Math.hypot(fnx, fnz);
-      if (fnLen > 0.1) {
-        nx = fnx / fnLen;
-        nz = fnz / fnLen;
+  for (const pts of strips.values()) {
+    pts.sort((a, b) => a.y - b.y);
+    let prevRNew = null;
+    let prevRBase = null;
+    let prevY = null;
+    for (const pt of pts) {
+      let disp = pt.disp;
+      if (prevY !== null) {
+        const dy = pt.y - prevY;
+        if (dy > 1e-4) {
+          const limitDeg = useTopTaper ? Math.min(maxSlopeAngle, topTaperMaxSlopeDeg) : maxSlopeAngle;
+          const maxSlope = Math.tan((limitDeg * Math.PI) / 180);
+          const baseSlope = Math.abs(pt.r - prevRBase) / dy;
+          const effMaxSlope = Math.max(maxSlope, baseSlope + 1e-4);
+          const maxStep = dy * effMaxSlope;
+          const targetR = pt.r + disp;
+          const clampedR = Math.max(prevRNew - maxStep, Math.min(prevRNew + maxStep, targetR));
+          disp = clampedR - pt.r;
+        }
       }
-    }
+      prevRBase = pt.r;
+      prevRNew = pt.r + disp;
+      prevY = pt.y;
 
-    pos.setX(i, x + nx * disp);
-    pos.setZ(i, z + nz * disp);
+      let nx = pt.dx / pt.r;
+      let nz = pt.dz / pt.r;
+      if (normAttr) {
+        const fnx = normAttr.getX(pt.i);
+        const fnz = normAttr.getZ(pt.i);
+        const fnLen = Math.hypot(fnx, fnz);
+        if (fnLen > 0.1) { nx = fnx / fnLen; nz = fnz / fnLen; }
+      }
+      pos.setX(pt.i, pt.x + nx * disp);
+      pos.setZ(pt.i, pt.z + nz * disp);
+    }
   }
 
   pos.needsUpdate = true;

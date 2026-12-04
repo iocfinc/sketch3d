@@ -17,15 +17,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  SLICER_PROFILE_PRESETS,
   getPrinterProfile,
   listPrinterProfiles,
   checkBoundsFitPrinter,
   buildSlicerProjectSettings
 } from '../src/export/printerProfile.js';
+import { buildThreeMFBuffer } from '../src/export/threemfExporter.js';
+import { auditTaperCooling } from '../src/export/taperCoolingAudit.js';
+import { buildPartGeometry } from '../src/geometry/meshBuilder.js';
+import { computeTopTaperAttenuation } from '../src/geometry/textures.js';
+import { PRESETS } from '../src/config/presets.js';
+import { STRALA_E14_LAMP_SPEC } from '../src/config/hardwarePresets.js';
+import { initCsg } from '../src/geometry/csgKernel.js';
+import { computeBayonetCollarDisplacement, auditStralaAssemblyClearance } from '../src/geometry/stralaLampMount.js';
 import { migrateProjectV1ToV2 } from '../src/utils/projectMigration.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -129,6 +138,168 @@ assert(orca.bedWidthMm === 250 && orca.safeBoundsXY.max === 240 && orca.extrusio
 const orcaSettings = buildSlicerProjectSettings('basket_weave_arachne', 'orcaslicer', 'orca_generic');
 assert(orcaSettings.wall_generator === 'arachne' && orcaSettings.slicer_application === 'OrcaSlicer' && orcaSettings.printer_profile === 'orca_generic',
   'OrcaSlicer + orca_generic Arachne .3MF metadata unified cleanly');
+const clearPlaVase = buildSlicerProjectSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5 });
+clearPlaVase.outer_wall_speed[0] = '999';
+const clearPlaVaseFresh = buildSlicerProjectSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5 });
+assert(
+  clearPlaVaseFresh.profile_name === 'Clear Glass Vase (Translucent PLA - 20mm/s Validated)' &&
+  clearPlaVaseFresh.spiral_mode === '1' && clearPlaVaseFresh.wall_loops === '1' &&
+  clearPlaVaseFresh.top_shell_layers === '0' && clearPlaVaseFresh.top_shell_thickness === '0' &&
+  clearPlaVaseFresh.bottom_shell_layers === '4' && clearPlaVaseFresh.bottom_shell_thickness === '0.8' &&
+  clearPlaVaseFresh.sparse_infill_density === '0%' &&
+  clearPlaVaseFresh.layer_height === '0.20' && clearPlaVaseFresh.initial_layer_print_height === '0.20' &&
+  clearPlaVaseFresh.wall_generator === 'classic' &&
+  clearPlaVaseFresh.line_width === '0.60' && clearPlaVaseFresh.outer_wall_line_width === '0.60' &&
+  clearPlaVaseFresh.initial_layer_line_width === '0.60' &&
+  clearPlaVaseFresh.outer_wall_speed[0] === '20' && clearPlaVaseFresh.inner_wall_speed[0] === '20' &&
+  clearPlaVaseFresh.initial_layer_speed[0] === '15' && clearPlaVaseFresh.initial_layer_infill_speed[0] === '20' &&
+  clearPlaVaseFresh.top_surface_speed[0] === '20' && clearPlaVaseFresh.internal_solid_infill_speed[0] === '20' &&
+  clearPlaVaseFresh.small_perimeter_speed[0] === '15' && clearPlaVaseFresh.travel_speed[0] === '180' &&
+  clearPlaVaseFresh.overhang_1_4_speed[0] === '20' && clearPlaVaseFresh.overhang_2_4_speed[0] === '20' &&
+  clearPlaVaseFresh.overhang_3_4_speed[0] === '20' && clearPlaVaseFresh.overhang_4_4_speed[0] === '15' &&
+  clearPlaVaseFresh.overhang_totally_speed[0] === '15' && clearPlaVaseFresh.bridge_speed[0] === '20' &&
+  clearPlaVaseFresh.gap_infill_speed[0] === '20' &&
+  clearPlaVaseFresh.outer_wall_acceleration[0] === '1000' && clearPlaVaseFresh.inner_wall_acceleration[0] === '1000' &&
+  clearPlaVaseFresh.default_acceleration[0] === '1000' && clearPlaVaseFresh.sparse_infill_acceleration[0] === '1000' &&
+  clearPlaVaseFresh.travel_acceleration[0] === '1500' && clearPlaVaseFresh.initial_layer_acceleration[0] === '500' &&
+  clearPlaVaseFresh.initial_layer_travel_acceleration[0] === '1500' && clearPlaVaseFresh.top_surface_acceleration[0] === '800' &&
+  clearPlaVaseFresh.nozzle_temperature[0] === '225' && clearPlaVaseFresh.nozzle_temperature_initial_layer[0] === '225' &&
+  clearPlaVaseFresh.textured_plate_temp[0] === '60' && clearPlaVaseFresh.textured_plate_temp_initial_layer[0] === '65' &&
+  clearPlaVaseFresh.filament_flow_ratio[0] === '1.02' &&
+  clearPlaVaseFresh.fan_min_speed[0] === '0' && clearPlaVaseFresh.fan_max_speed[0] === '0' &&
+  clearPlaVaseFresh.overhang_fan_speed[0] === '0' && clearPlaVaseFresh.close_fan_the_first_x_layers[0] === '4' &&
+  clearPlaVaseFresh.fan_cooling_layer_time[0] === '2.5' && clearPlaVaseFresh.slow_down_for_layer_cooling[0] === '1' &&
+  clearPlaVaseFresh.slow_down_layer_time[0] === '2.5' && clearPlaVaseFresh.slow_down_min_speed[0] === '12' &&
+  clearPlaVaseFresh.additional_cooling_fan_speed[0] === '0' && clearPlaVaseFresh.enable_support === '0' &&
+  clearPlaVaseFresh.detect_overhang_wall === '1' && clearPlaVaseFresh.brim_type === 'outer_only' &&
+  clearPlaVaseFresh.brim_width === '5' && clearPlaVaseFresh.brim_object_gap === '0.1' &&
+  clearPlaVaseFresh.print_settings_id === '0.20mm Standard @BBL A1' &&
+  clearPlaVaseFresh.filament_settings_id[0] === 'Bambu PLA Translucent @BBL A1' &&
+  Array.isArray(clearPlaVaseFresh.different_settings_to_system) && clearPlaVaseFresh.different_settings_to_system.length === 3 &&
+  clearPlaVaseFresh.different_settings_to_system[0].includes('outer_wall_speed') &&
+  clearPlaVaseFresh.different_settings_to_system[1].includes('fan_max_speed') &&
+  SLICER_PROFILE_PRESETS.clear_pla_vase.outer_wall_speed[0] === '20',
+  'clear_pla_vase emits 20mm/s speeds, 0% fan, 1000mm/s² accels, 225°C, 0.60mm classic width & Bambu different_settings_to_system'
+);
+const clearPlaVaseOpen = buildSlicerProjectSettings('clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5, openBottom: true });
+assert(
+  clearPlaVaseOpen.bottom_shell_layers === '0' && clearPlaVaseOpen.bottom_shell_thickness === '0' &&
+  clearPlaVaseOpen.different_settings_to_system[0].includes('bottom_shell_layers'),
+  'openBottom: true overrides bottom_shell_layers="0" & bottom_shell_thickness="0" while default remains "4"'
+);
+const mixed3mfText = new TextDecoder().decode(new Uint8Array(buildThreeMFBuffer(
+  [{ name: 'Closed Inner', polymer: 'PLA', materialTag: 'opaque', openBottom: false, amsSlot: 1 },
+   { name: 'Open Outer', polymer: 'PLA', materialTag: 'clear', openBottom: true, amsSlot: 2 }],
+  [], 'clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5 }
+)));
+const obj1XmlBlock = mixed3mfText.split('<object id="1">')[1]?.split('</object>')[0] || '';
+const obj2XmlBlock = mixed3mfText.split('<object id="2">')[1]?.split('</object>')[0] || '';
+assert(
+  mixed3mfText.includes('"bottom_shell_layers": "4"') &&
+  !obj1XmlBlock.includes('bottom_shell_layers') &&
+  obj2XmlBlock.includes('<metadata key="extruder" value="2"/>') &&
+  obj2XmlBlock.includes('<metadata key="bottom_shell_layers" value="0"/>') &&
+  obj2XmlBlock.includes('<metadata key="bottom_shell_thickness" value="0"/>'),
+  'Mixed closed/open plate keeps global bottom_shell_layers="4" & emits per-object XML bottom_shell_layers="0" only on open part'
+);
+const treeTaperGeo = buildPartGeometry({ ...PRESETS.tree, extrudeHeight: 100, texturePattern: 'coral', textureDepth: 1.15, textureFreq: 18 });
+const treeTaperAudit = auditTaperCooling([PRESETS.tree], [{ geometry: treeTaperGeo, userData: { partIndex: 0 } }], { slicerProfile: 'clear_pla_vase' });
+const uniformCylPart = { type: 'revolve', sketchPlane: 'XZ', points: [{ x: 30, y: 0 }, { x: 30, y: -60 }], extrudeHeight: 60, shellEnabled: false };
+const uniformCylGeo = buildPartGeometry(uniformCylPart);
+const uniformCylAudit = auditTaperCooling([uniformCylPart], [{ geometry: uniformCylGeo, userData: { partIndex: 0 } }], { slicerProfile: 'clear_pla_vase' });
+const taperedTree3mfText = new TextDecoder().decode(new Uint8Array(buildThreeMFBuffer(
+  [{ ...PRESETS.tree, polymer: 'PLA', materialTag: 'clear', openBottom: true }],
+  [{ geometry: treeTaperGeo, userData: { partIndex: 0 } }],
+  'clear_pla_vase', 'bambu_studio', 'bambu_a1', { brimEnabled: true, brimWidthMm: 5 }
+)));
+assert(
+  treeTaperAudit.needsTaperedCooling === true && treeTaperAudit.autoApplied === true &&
+  treeTaperAudit.minLayerTimeSec < 6.0 &&
+  uniformCylAudit.needsTaperedCooling === false && uniformCylAudit.minLayerTimeSec >= 6.0 &&
+  taperedTree3mfText.includes('M104 S225') && taperedTree3mfText.includes('layer_z <= 42') &&
+  taperedTree3mfText.includes('"fan_max_speed"') && taperedTree3mfText.includes('"fan_cooling_layer_time"') &&
+  taperedTree3mfText.includes('"12"') && taperedTree3mfText.includes('"35"') &&
+  taperedTree3mfText.includes('"40"') && taperedTree3mfText.includes('"25%"') && taperedTree3mfText.includes('"0.5"') &&
+  taperedTree3mfText.includes('"retraction_length"') && taperedTree3mfText.includes('"1.5"') &&
+  taperedTree3mfText.includes('Metadata/layer_config_ranges.xml') &&
+  taperedTree3mfText.includes('min_z="70"') && taperedTree3mfText.includes('>0.12<'),
+  'Pre-Slice Taper Diagnostic flags <6s tree tips, passes >=6s cylinder & auto-enables v6 225->214->202C + 12s fan + 1.5mm apex wipe + Z=64% 0.12mm ranges in .3MF',
+  `treeMin=${treeTaperAudit.minLayerTimeSec}s, cylMin=${uniformCylAudit.minLayerTimeSec}s`
+);
+
+// v7 IKEA STRALA E14 Lamp Craft Suite (158mm shade + CSG base + C-arc fit coupon + wide-shade cooling)
+await initCsg();
+const v7ShadeGeo = buildPartGeometry({ ...PRESETS.tree_v7_strala, radialSegments: 72, profileStepMm: 1.0 });
+const v7BaseGeo = buildPartGeometry(PRESETS.strala_e14_base);
+const v7CouponGeo = buildPartGeometry({ ...PRESETS.strala_e14_base, generator: 'strala_fit_coupon', extrudeHeight: 13.5 });
+const v7Clearance = auditStralaAssemblyClearance(v7ShadeGeo, { wallWidthMm: 0.60 });
+const v7TaperAudit = auditTaperCooling([PRESETS.tree_v7_strala], [{ geometry: v7ShadeGeo, userData: { partIndex: 0 } }], { slicerProfile: 'clear_pla_vase' });
+const camDispAtPeak = computeBayonetCollarDisplacement(0, 5.4, PRESETS.tree_v7_strala.bayonetCollar);
+const camDispMasked = computeBayonetCollarDisplacement(Math.PI / 3, 5.4, PRESETS.tree_v7_strala.bayonetCollar);
+const v7BaseBox = (() => { v7BaseGeo.computeBoundingBox(); return v7BaseGeo.boundingBox; })();
+const v7CouponBox = (() => { v7CouponGeo.computeBoundingBox(); return v7CouponGeo.boundingBox; })();
+assert(
+  STRALA_E14_LAMP_SPEC.e14BoreMm === 28.5 &&
+  v7Clearance.passed === true && v7Clearance.minRadialGapMm >= 8.0 && v7Clearance.verticalAirGapMm >= 8.0 &&
+  camDispAtPeak >= 2.5 && camDispMasked === 0 &&
+  v7TaperAudit.recommendedConfig?.fanMinPct === 16 &&
+  v7TaperAudit.recommendedConfig?.fanStartLayerTimeSec >= 25 &&
+  v7TaperAudit.recommendedConfig?.closeFanFirstXLayers >= 190 &&
+  (v7BaseBox.max.y - v7BaseBox.min.y) >= 68.0 &&
+  (v7CouponBox.max.y - v7CouponBox.min.y) >= 13.0,
+  'v7 STRALA E14 Shade Clearance (>=8mm), Bayonet Cam, Wide-Shade Blower Guard (>=16%) & CSG Base/Coupon',
+  `radialGap=${v7Clearance.minRadialGapMm}mm, vertGap=${v7Clearance.verticalAirGapMm}mm, fanMin=${v7TaperAudit.recommendedConfig?.fanMinPct}%, closeL=${v7TaperAudit.recommendedConfig?.closeFanFirstXLayers}`
+);
+const v5Points = [
+  { x: 30, y: 0 }, { x: 24, y: -23.64 }, { x: 28, y: -31.82 },
+  { x: 18, y: -52.73 }, { x: 22, y: -60.91 }, { x: 10.67, y: -80.0 },
+  { x: 14, y: -86.36 }, { x: 1.2, y: -100 }
+];
+const coralUnattenuated = buildPartGeometry({
+  type: 'revolve', sketchPlane: 'XZ', isClosed: false, points: v5Points,
+  shellEnabled: false, solidCaps: true, radialSegments: 96, profileStepMm: 0.4,
+  extrudeHeight: 100, texturePattern: 'coral', textureDepth: 1.15, textureFreq: 18, topTaperAttenuation: false
+});
+const coralAttenuated = buildPartGeometry({
+  type: 'revolve', sketchPlane: 'XZ', isClosed: false, points: v5Points,
+  shellEnabled: false, solidCaps: true, radialSegments: 288, profileStepMm: 0.15,
+  extrudeHeight: 100, texturePattern: 'coral', textureDepth: 1.15, textureFreq: 18,
+  rimMarginBotMm: 12.0, rimMarginTopMm: 5.0, maxSlopeAngle: 44.5, topTaperAttenuation: true
+});
+const maxUpperInwardDeg = (geo) => {
+  const pos = geo.attributes.position, idx = geo.index;
+  let maxDeg = 0;
+  for (let t = 0; t < idx.count; t += 3) {
+    const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2);
+    const yMid = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    if (yMid < 60 || yMid > 99) continue;
+    const ux = pos.getX(b) - pos.getX(a), uy = pos.getY(b) - pos.getY(a), uz = pos.getZ(b) - pos.getZ(a);
+    const vx = pos.getX(c) - pos.getX(a), vy = pos.getY(c) - pos.getY(a), vz = pos.getZ(c) - pos.getZ(a);
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-8 && ny > 0.01) maxDeg = Math.max(maxDeg, Math.asin(Math.min(1, ny / len)) * (180 / Math.PI));
+  }
+  return +maxDeg.toFixed(2);
+};
+const unattMaxIn = maxUpperInwardDeg(coralUnattenuated);
+const attMaxIn = maxUpperInwardDeg(coralAttenuated);
+const v5Explicit3mfText = new TextDecoder().decode(new Uint8Array(buildThreeMFBuffer(
+  [{ type: 'revolve', polymer: 'PLA', materialTag: 'clear', openBottom: true }],
+  [{ geometry: coralAttenuated, userData: { partIndex: 0 } }],
+  'clear_pla_vase', 'bambu_studio', 'bambu_a1',
+  { openBottom: true, brimEnabled: true, brimWidthMm: 5, layerConfigRanges: [{ objectId: 1, minZ: 64, maxZ: 100, layerHeight: 0.12 }] }
+)));
+assert(
+  computeTopTaperAttenuation(40, 0, 100) === 1.0 &&
+  computeTopTaperAttenuation(95, 0, 100) <= 0.30 &&
+  attMaxIn <= 44.6 && attMaxIn < unattMaxIn &&
+  coralAttenuated.attributes.position.count >= 150000 &&
+  v5Explicit3mfText.includes('min_z="64"') && v5Explicit3mfText.includes('max_z="100"') &&
+  v5Explicit3mfText.includes('"bottom_shell_layers": "0"') &&
+  v5Explicit3mfText.includes('layer_z <= 38') && v5Explicit3mfText.includes('214'),
+  'v6 288-seg Coral Attenuation + openBottom + Z=64..100mm 0.12mm ranges + 38->55@214->95@202C M104 ramp pass cleanly',
+  `attenuated=${attMaxIn}deg vs unattenuated=${unattMaxIn}deg, verts=${coralAttenuated.attributes.position.count}`
+);
 assert(!checkBoundsFitPrinter({ width: 200, depth: 200, height: 100 }, 'bambu_a1_mini').fits, 'Bounds exceeding 180mm flagged on A1 Mini');
 const v2Mig = migrateProjectV1ToV2({ printerProfile: 'bambu_a1_mini', slicerTarget: 'orcaslicer', parts: [{ offsetDistance: 6, wallThicknessMm: 2.2, rimMarginMm: 5.0 }] });
 assert(v2Mig.printerProfile === 'bambu_a1_mini' && v2Mig.slicerTarget === 'orcaslicer' && v2Mig.parts[0].offsetMm === 6 && v2Mig.parts[0].wallThicknessMm === 2.2 && v2Mig.parts[0].rimMarginMm === 5.0,
@@ -270,6 +441,48 @@ assert(
   `maxOverhang=${sfInspect.overhangReport?.maxOverhangDeg}°, halfH=${halfBundle.boundingBoxMm?.height}mm`
 );
 
+// Build 6: clear_pla_vase 20mm/s preset over stdio MCP (closed default vs openBottom: true)
+const clearVaseBundle = await client.callTool('export_print_bundle', {
+  outputDir: outDir, baseName: 'tree_clear_pla_vase', formats: ['3mf'],
+  slicerTarget: 'bambu_studio', printerProfile: 'bambu_a1',
+  slicerProfile: 'clear_pla_vase', scaleMode: 'full',
+  brimEnabled: true, brimWidthMm: 5, openBottom: false
+});
+const clearVase3mfPath = clearVaseBundle.exportedFiles.find(f => f.format === '3mf')?.path;
+const clearVase3mfText = clearVase3mfPath ? fs.readFileSync(clearVase3mfPath).toString('latin1') : '';
+const clearVaseOpenBundle = await client.callTool('export_print_bundle', {
+  outputDir: outDir, baseName: 'tree_clear_pla_vase_open', formats: ['3mf'],
+  slicerTarget: 'bambu_studio', printerProfile: 'bambu_a1',
+  slicerProfile: 'clear_pla_vase', scaleMode: 'full',
+  brimEnabled: true, brimWidthMm: 5, openBottom: true
+});
+const clearVaseOpenPath = clearVaseOpenBundle.exportedFiles.find(f => f.format === '3mf')?.path;
+const clearVaseOpenText = clearVaseOpenPath ? fs.readFileSync(clearVaseOpenPath).toString('latin1') : '';
+assert(
+  clearVaseBundle.ok && clearVaseBundle.slicerProfile === 'clear_pla_vase' &&
+  clearVaseBundle.filamentMaterial === 'PLA' &&
+  clearPlaVaseFresh.filament_colour?.[0] === '#C7F0FF' &&
+  clearPlaVaseFresh.flush_volumes_matrix?.[0] === '0' &&
+  clearPlaVaseFresh.from === 'project' &&
+  clearVase3mfText.includes('"Clear Glass Vase (Translucent PLA - 20mm/s Validated)"') &&
+  clearVase3mfText.includes('"outer_wall_line_width": "0.60"') &&
+  clearVase3mfText.includes('"wall_generator": "classic"') &&
+  clearVase3mfText.includes('"bottom_shell_layers": "4"') &&
+  clearVase3mfText.includes('"brim_type": "outer_only"') &&
+  clearVaseOpenBundle.ok &&
+  clearVaseOpenBundle.taperCoolingReport?.needsTaperedCooling === true &&
+  clearVaseOpenBundle.taperCoolingReport?.autoApplied === true &&
+  clearVaseOpenText.includes('"bottom_shell_layers": "0"') &&
+  clearVaseOpenText.includes('"bottom_shell_thickness": "0"') &&
+  clearVaseOpenText.includes('layer_change_gcode') &&
+  clearVaseOpenText.includes('Metadata/layer_config_ranges.xml') &&
+  clearVaseOpenText.includes('<metadata key="bottom_shell_layers" value="0"/>'),
+  'MCP export_print_bundle supports clear_pla_vase closed default ("4") & openBottom ("0") with auto-taper cooling & XML model_settings'
+);
+
+const slicerSelfTest = spawnSync('python3', [path.join(ROOT, 'scripts', 'verify_slicer.py'), '--self-test'], { encoding: 'utf8' });
+assert(slicerSelfTest.status === 0, 'scripts/verify_slicer.py --self-test passes mesh preflight & Bambu parity checks', slicerSelfTest.stdout.trim());
+
 client.close();
 
 console.log('\n3. Headless Browser Reload Parity (v2 .json -> UI Bounding Boxes & Stage 5 Selectors)...');
@@ -296,7 +509,7 @@ if (!chromePath) {
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
 
   let cdpPort = null;
-  for (let i = 0; i < 40 && !cdpPort; i++) {
+  for (let i = 0; i < 120 && !cdpPort; i++) {
     const pf = path.join(userDataDir, 'DevToolsActivePort');
     if (fs.existsSync(pf)) cdpPort = parseInt(fs.readFileSync(pf, 'utf-8').split('\n')[0], 10);
     else await new Promise(r => setTimeout(r, 100));
