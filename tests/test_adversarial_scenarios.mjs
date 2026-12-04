@@ -294,7 +294,7 @@ const vaseResults = await evalInPage(`(async () => {
     const mask = fluteMask ? fluteMask.getX(i) : 1.0;
     const theta = Math.atan2(z, x);
     if (mask >= 0.999 && y >= 20 && y <= 80) {
-      if (Math.abs(theta) < 0.05) fluteYDep.push({ y, r });
+      if (Math.abs(theta) < 0.01) fluteYDep.push({ y, r });
       if (Math.abs(y - 50) < 0.8) fluteThetaDep.push({ theta, r });
     }
   }

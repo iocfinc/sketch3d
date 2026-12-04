@@ -25,6 +25,7 @@ import {
   estimateFilamentMass, analyzeBedContact, analyzeMeshOverhangs
 } from '../src/export/stlExporter.js';
 import { buildThreeMFBuffer, getTextureFidelityMetadata, resolveAutoSlicerProfile } from '../src/export/threemfExporter.js';
+import { auditTaperCooling } from '../src/export/taperCoolingAudit.js';
 import { compileAndValidateGCode, buildGCode3MFBuffer } from '../src/export/gcodeExporter.js';
 import { getPrinterProfile, getSlicerTargetInfo, checkBoundsFitPrinter } from '../src/export/printerProfile.js';
 
@@ -187,6 +188,7 @@ async function handleApplyTextureBands(session, args) {
   const fields = [
     'texturePattern', 'textureDepth', 'textureFreq', 'weaveBands', 'weaveGapMm',
     'weavePillars', 'weaveTwistDeg', 'wallThicknessMm', 'rimMarginMm',
+    'rimMarginBotMm', 'rimMarginTopMm', 'topTaperAttenuation', 'topTaperStartZMm', 'topTaperMinFactor', 'maxSlopeAngle', 'bayonetCollar',
     'bandEnabled', 'bandCount', 'bandMode', 'bandFreq', 'bandPhaseDeg',
     'bandDepth', 'bandFlareDeg', 'bandPivot', 'bandAltFlare'
   ];
@@ -222,6 +224,7 @@ async function handleInspectAndRender(session, args) {
   const massGrams = meshes.length > 0 ? +estimateFilamentMass(session.state.parts, meshes, { material }).toFixed(2) : 0;
   const bedContact = analyzeBedContact(meshes);
   const overhangReport = analyzeMeshOverhangs(meshes);
+  const taperCoolingReport = auditTaperCooling(session.state.parts, meshes, { slicerProfile: session.state.slicerProfile });
   const fit = checkBoundsFitPrinter(dims, printer.id);
   const overhangWarnings = session.state.parts.flatMap(p => p.type === 'revolve' ? auditRevolveProfileOverhangs(p.points) : []);
   const v2 = serializeProjectV2(session.state);
@@ -238,7 +241,7 @@ async function handleInspectAndRender(session, args) {
       isWatertight: combinedOpenEdges === 0 && nonManifoldEdges === 0 && triangles.length > 0,
       triangleCount: triangles.length, volumeMm3: totalVolumeMm3, parts: perPart
     },
-    bedContactReport: bedContact, overhangReport, overhangWarnings, multiviewRender, project: v2
+    bedContactReport: bedContact, overhangReport, overhangWarnings, taperCoolingReport, multiviewRender, project: v2
   };
 }
 
@@ -253,7 +256,11 @@ async function writeBundleExports(session, args, ctx) {
       const buf = Buffer.from(buildThreeMFBuffer(session.state.parts, meshes, effectiveProfile, slicerInfo.id, printer.id, {
         unnestShells: args.unnestShells ?? session.state.unnestShells,
         brimEnabled: args.brimEnabled ?? session.state.brimEnabled,
-        brimWidthMm: args.brimWidthMm ?? session.state.brimWidthMm
+        brimWidthMm: args.brimWidthMm ?? session.state.brimWidthMm,
+        openBottom: args.openBottom,
+        taperCooling: args.taperCooling,
+        lineWidthMm: args.lineWidthMm,
+        fineUpperLayers: args.fineUpperLayers
       }));
       const fPath = path.join(outDir, getExportFilename(baseName, scaleMode).replace(/\.stl$/i, '') + '.3mf');
       fs.writeFileSync(fPath, buf);
@@ -280,7 +287,12 @@ async function writeBundleExports(session, args, ctx) {
         fs.writeFileSync(fPath, gRes.gcode, 'utf-8');
         exportedFiles.push({ format: 'gcode', path: fPath, bytes: Buffer.byteLength(gRes.gcode) });
       } else {
-        const buf = Buffer.from(buildGCode3MFBuffer(gRes.gcode, gRes.bodySha, session.state.parts, meshes, effectiveProfile, slicerInfo.id, printer.id));
+        const buf = Buffer.from(buildGCode3MFBuffer(gRes.gcode, gRes.bodySha, session.state.parts, meshes, effectiveProfile, slicerInfo.id, printer.id, {
+          unnestShells: args.unnestShells ?? session.state.unnestShells,
+          brimEnabled: args.brimEnabled ?? session.state.brimEnabled,
+          brimWidthMm: args.brimWidthMm ?? session.state.brimWidthMm,
+          openBottom: args.openBottom
+        }));
         const fPath = path.join(outDir, `${baseName}.gcode.3mf`);
         fs.writeFileSync(fPath, buf);
         exportedFiles.push({ format: 'gcode.3mf', path: fPath, bytes: buf.length });
@@ -340,6 +352,7 @@ async function handleExportPrintBundle(session, args) {
     },
     bedContactReport: analyzeBedContact(meshes),
     overhangReport: analyzeMeshOverhangs(meshes),
+    taperCoolingReport: auditTaperCooling(session.state.parts, meshes, { slicerProfile: effectiveProfile }),
     safetyReport: res.safetyReport,
     project: v2
   };

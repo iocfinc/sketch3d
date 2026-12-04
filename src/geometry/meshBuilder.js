@@ -13,6 +13,7 @@ import { createCompatGeometry, buildOpenWeaveMesh } from './openWeaveMesh.js';
 import { buildLoftGeometry } from './loftBuilder.js';
 import { buildSplitPartGeometry } from './splitGeometry.js';
 import { buildMultiLoopRecessedExtrude, prepareRevolvePoints, buildHollowLatheProfileEx, cutCordSlotOnGeometry } from './extrudeMods.js';
+import { buildStralaGeneratorGeometry } from './stralaLampMount.js';
 
 export { createCompatGeometry };
 
@@ -135,14 +136,15 @@ export function buildRevolveGeometry(part, THREE = globalThis.THREE) {
 
   // Adaptive circumferential subdivision to prevent wave facet aliasing
   const freq = part.textureFreq || 24;
-  const latheSegments = Math.max(48, freq * 4);
+  const hasTex = (part.texturePattern && part.texturePattern !== 'none') || !!part.bandEnabled || !!part.bayonetCollar?.enabled;
+  const latheSegments = Math.max(48, Number(part.radialSegments) || (hasTex ? Math.min(288, Math.max(240, freq * 16)) : freq * 4));
+  const profileStepMm = Math.max(0.12, Number(part.profileStepMm) || 1.0);
   const revPts = prepareRevolvePoints(part);
 
   let geom = null;
   let lathePts = null;
   const isHollow = part.shellEnabled && part.shellMode === 'hollow';
   const isOpenBottom = Boolean(part.openBottom ?? (part.intent === 'lampshade'));
-  const hasTex = (part.texturePattern && part.texturePattern !== 'none') || !!part.bandEnabled;
 
   if (isHollow) {
     lathePts = buildHollowLatheProfileEx(revPts, part.shellThickness, {
@@ -154,13 +156,17 @@ export function buildRevolveGeometry(part, THREE = globalThis.THREE) {
     }, THREE);
   } else {
     const profile = normalizeLatheProfile2D(revPts);
-    const subProfile = hasTex ? subdivideLatheProfile2D(profile, 1.0) : profile;
-    lathePts = subProfile.map(p => {
-      const v = THREE?.Vector2 ? new THREE.Vector2(p.r, p.y) : { x: p.r, y: p.y, clone() { return { x: this.x, y: this.y, isOuter: this.isOuter, clone: this.clone }; } };
-      v.isOuter = true;
+    const subProfile = hasTex ? subdivideLatheProfile2D(profile, profileStepMm) : profile;
+    const mkPt = (r, y, isOuter) => {
+      const v = THREE?.Vector2 ? new THREE.Vector2(r, y) : { x: r, y, clone() { return { x: this.x, y: this.y, isOuter: this.isOuter, clone: this.clone }; } };
+      v.isOuter = isOuter;
       return v;
-    });
-    if (part.isClosed && lathePts.length > 0) {
+    };
+    lathePts = subProfile.map(p => mkPt(p.r, p.y, true));
+    if (part.solidCaps && !part.isClosed && lathePts.length >= 2) {
+      lathePts.unshift(mkPt(0, lathePts[0].y, false));
+      lathePts.push(mkPt(0, lathePts[lathePts.length - 1].y, false));
+    } else if (part.isClosed && lathePts.length > 0) {
       const vClose = lathePts[0].clone();
       vClose.isOuter = true;
       lathePts.push(vClose);
@@ -203,6 +209,14 @@ export function buildRevolveGeometry(part, THREE = globalThis.THREE) {
       pattern: part.texturePattern || 'none',
       depth: part.textureDepth ?? 0.8,
       freq: part.textureFreq ?? 24,
+      rimMargin: part.rimMarginMm ?? 4.0,
+      rimMarginBot: part.rimMarginBotMm ?? null,
+      rimMarginTop: part.rimMarginTopMm ?? null,
+      maxSlopeAngle: part.maxSlopeAngle ?? 55,
+      topTaperAttenuation: part.topTaperAttenuation ?? 'auto',
+      topTaperStartZMm: part.topTaperStartZMm ?? 55.0,
+      topTaperMinFactor: part.topTaperMinFactor ?? 0.28,
+      bayonetCollar: part.bayonetCollar || null,
       bandEnabled: !!part.bandEnabled,
       bandCount: part.bandCount ?? 8,
       bandMode: part.bandMode || 'weave',
@@ -397,7 +411,15 @@ export function buildStandoffMeshes(part, material, THREE = globalThis.THREE) {
  * @returns {any}
  */
 export function buildPartGeometry(part, THREE = globalThis.THREE) {
-  if (!part || !part.points || part.points.length < 2) return null;
+  if (!part) return null;
+  if (part.generator === 'strala_base' || part.generator === 'strala_fit_coupon') {
+    const genGeom = buildStralaGeneratorGeometry(part.generator, part.lampParams || {}, THREE);
+    if (genGeom) {
+      if (part.baseZ > 0) genGeom.translate(0, part.baseZ, 0);
+      return genGeom;
+    }
+  }
+  if (!part.points || part.points.length < 2) return null;
   let geom;
   if (part.texturePattern === 'open-weave' || part.texturePattern === 'perforated-weave') {
     geom = buildOpenWeaveMesh(part, THREE);

@@ -296,5 +296,86 @@ export const PRESETS = {
     shellEnabled: false,
     texturePattern: 'none',
     color: '#73E6F1'
+  },
+
+  tree_v7_strala: {
+    name: 'v7 Clear Tree Shade (STRÅLA E14)',
+    type: 'revolve',
+    sketchPlane: 'XZ',
+    isClosed: false,
+    solidCaps: true,
+    intent: 'vessel',
+    openBottom: true,
+    extrudeHeight: 158,
+    shellEnabled: false,
+    shellMode: 'solid',
+    radialSegments: 288,
+    profileStepMm: 0.15,
+    points: [
+      { x: 44.0, y: 0 },
+      { x: 44.0, y: -12.0 },
+      { x: 48.0, y: -17.5 },
+      { x: 39.0, y: -45.0 },
+      { x: 44.0, y: -53.0 },
+      { x: 33.5, y: -84.0 },
+      { x: 38.0, y: -91.5 },
+      { x: 19.5, y: -126.0 },
+      { x: 24.0, y: -133.0 },
+      { x: 1.6, y: -158.0 }
+    ],
+    holes: [],
+    cutouts: [],
+    bevelSize: 0,
+    twistDeg: 0,
+    cornerRadius: 0,
+    texturePattern: 'coral',
+    textureDepth: 1.15,
+    textureFreq: 20,
+    rimMarginBotMm: 17.5,
+    rimMarginTopMm: 5.0,
+    topTaperAttenuation: true,
+    topTaperStartZMm: 85.0,
+    topTaperMinFactor: 0.28,
+    maxSlopeAngle: 44.5,
+    bayonetCollar: {
+      enabled: true,
+      lobes: 3,
+      camProtrusionMm: 2.6,
+      zBotMm: 1.5,
+      zHoldBotMm: 4.7,
+      zHoldTopMm: 6.2,
+      zTopMm: 9.4,
+      lobeHalfArcDeg: 17.0,
+      lobeFlatHalfArcDeg: 8.0
+    },
+    materialTag: 'clear',
+    polymer: 'PLA',
+    polymerManual: true,
+    amsSlot: 1,
+    color: '#73E6F1'
+  },
+
+  strala_e14_base: {
+    name: 'v7 STRÅLA E14 Base + Tripod Legs',
+    type: 'extrude',
+    generator: 'strala_base',
+    isClosed: true,
+    points: Array.from({ length: 24 }, (_, i) => {
+      const a = (i / 24) * Math.PI * 2;
+      return { x: +(Math.cos(a) * 58).toFixed(2), y: +(Math.sin(a) * 58).toFixed(2) };
+    }),
+    holes: [],
+    cutouts: [],
+    extrudeHeight: 69,
+    bevelSize: 0,
+    twistDeg: 0,
+    cornerRadius: 0,
+    shellEnabled: false,
+    texturePattern: 'none',
+    materialTag: 'opaque',
+    polymer: 'PLA',
+    polymerManual: true,
+    amsSlot: 2,
+    color: '#FEFF00'
   }
 };

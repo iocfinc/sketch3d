@@ -185,7 +185,7 @@ export async function compileAndValidateGCode(part, options = {}) {
  * @param {string} [printerId='bambu_a1']
  * @returns {ArrayBuffer}
  */
-export function buildGCode3MFBuffer(gcode, bodySha, parts = [], meshes = [], slicerProfile = 'vase', slicerTarget = 'bambu_studio', printerId = 'bambu_a1') {
+export function buildGCode3MFBuffer(gcode, bodySha, parts = [], meshes = [], slicerProfile = 'vase', slicerTarget = 'bambu_studio', printerId = 'bambu_a1', options = {}) {
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n` +
     `  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n` +
@@ -200,8 +200,13 @@ export function buildGCode3MFBuffer(gcode, bodySha, parts = [], meshes = [], sli
     `  <Relationship Target="/3D/3dmodel.model" Id="rel1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n` +
     `</Relationships>\n`;
 
-  const modelXml = build3DModelXml(parts, meshes, slicerTarget, printerId);
-  const projectSettings = getSlicerProfileSettings(slicerProfile, slicerTarget, printerId);
+  const modelXml = build3DModelXml(parts, meshes, slicerTarget, printerId, options);
+  const list = Array.isArray(parts) ? parts : [];
+  const allOpenBottom = list.length > 0 && list.every(p => Boolean(p?.openBottom ?? (p?.intent === 'lampshade')));
+  const projectSettings = getSlicerProfileSettings(slicerProfile, slicerTarget, printerId, {
+    ...options,
+    openBottom: options?.openBottom ?? allOpenBottom
+  });
 
   return buildZipBuffer([
     { name: '[Content_Types].xml', data: contentTypesXml },

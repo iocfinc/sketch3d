@@ -19,6 +19,7 @@ export function initStage345Controls(ctx) {
   state.brimEnabled = Boolean(state.brimEnabled);
   state.brimWidthMm = state.brimWidthMm ?? 5;
   state.thermalGuide = Boolean(state.thermalGuide);
+  initCsg().then(() => { if (state.parts?.some(pt => pt.generator)) rebuild3DMesh(); }).catch(() => null);
 
   function getTargetParts() {
     if (state.targetScope === 'all' && state.parts.length > 1) return state.parts;

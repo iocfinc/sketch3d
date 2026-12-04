@@ -5,6 +5,8 @@
  * plus strict zero-dependency JSON Schema validation.
  */
 
+import { SLICER_PROFILE_PRESETS } from '../src/export/printerProfile.js';
+
 const PT_SCHEMA = {
   type: 'object',
   required: ['x', 'y'],
@@ -157,6 +159,13 @@ export const TOOL_DEFINITIONS = [
         weaveTwistDeg: { type: 'number', minimum: 0, maximum: 180 },
         wallThicknessMm: { type: 'number', minimum: 0.8, maximum: 8.0 },
         rimMarginMm: { type: 'number', minimum: 1.5, maximum: 15.0 },
+        rimMarginBotMm: { type: 'number', minimum: 0.5, maximum: 25.0 },
+        rimMarginTopMm: { type: 'number', minimum: 0.5, maximum: 25.0 },
+        topTaperAttenuation: { type: 'boolean' },
+        topTaperStartZMm: { type: 'number', minimum: 10, maximum: 240 },
+        topTaperMinFactor: { type: 'number', minimum: 0.15, maximum: 1.0 },
+        maxSlopeAngle: { type: 'number', minimum: 20, maximum: 75 },
+        bayonetCollar: { type: 'object' },
         bandEnabled: { type: 'boolean' },
         bandCount: { type: 'integer', minimum: 2, maximum: 24 },
         bandMode: { type: 'string', enum: ['weave', 'flare', 'twist_flute'] },
@@ -201,7 +210,7 @@ export const TOOL_DEFINITIONS = [
         },
         slicerTarget: { type: 'string', enum: ['bambu_studio', 'orcaslicer'] },
         printerProfile: { type: 'string', enum: ['bambu_a1', 'bambu_a1_mini', 'orca_generic'] },
-        slicerProfile: { type: 'string', enum: ['auto', 'standard', 'multi_perimeter', 'vase', 'basket_weave_arachne', 'clear_glass', 'lfam'] },
+        slicerProfile: { type: 'string', enum: ['auto', ...Object.keys(SLICER_PROFILE_PRESETS)] },
         scaleMode: { type: 'string', enum: ['full', 'mini', 'half', 'swatch'] },
         nozzleDiameter: { type: 'number', enum: [0.4, 0.6] },
         toolpathPrimitive: { type: 'string', enum: ['standard', 'thick', 'arc', 'wiggle'] },
@@ -209,6 +218,10 @@ export const TOOL_DEFINITIONS = [
         unnestShells: { type: 'boolean' },
         brimEnabled: { type: 'boolean' },
         brimWidthMm: { type: 'number', minimum: 2, maximum: 20 },
+        openBottom: { type: 'boolean' },
+        taperCooling: { type: 'boolean' },
+        lineWidthMm: { type: 'number', minimum: 0.3, maximum: 1.2 },
+        fineUpperLayers: { type: 'boolean' },
         project: { type: 'object' }
       }
     }

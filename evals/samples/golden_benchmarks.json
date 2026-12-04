@@ -1,8 +1,8 @@
 {
   "version": "2.0.0",
   "description": "SKETCH3D Canonical Visual & Geometric Ground-Truth Benchmarks for VLM and Multi-Angle Orbit Verification",
-  "updated_at": "2026-11-29T14:03:57.485Z",
-  "git_commit": "7fec925",
+  "updated_at": "2026-12-04T03:15:50.017Z",
+  "git_commit": "b1c0073",
   "archetypes": {
     "vase": {
       "name": "Minimalist Cylindrical Vase (Revolve 360° + Spiral Ribbon)",
